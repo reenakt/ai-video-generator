@@ -1,0 +1,30 @@
+{
+  "name": "ai-explainer-studio",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "test": "node --test",
+    "render": "remotion render src/video.jsx Explainer out/compound-interest.mp4 --codec=h264 --audio-codec=aac --concurrency=1 --image-format=png --disallow-parallel-encoding",
+    "render:revision": "remotion render src/video.jsx Revision out/compound-interest-revised.mp4 --codec=h264 --audio-codec=aac --concurrency=1 --image-format=png --disallow-parallel-encoding",
+    "render:butterfly": "remotion render src/video.jsx Butterfly out/butterfly-life-cycle.mp4 --codec=h264 --audio-codec=aac --concurrency=1 --image-format=png --disallow-parallel-encoding",
+    "generate:butterfly:live": "node --env-file-if-exists=.env.local scripts/live-butterfly.mjs",
+    "render:butterfly:live": "remotion render src/video.jsx ButterflyLive out/live-butterfly/butterfly-life-cycle.mp4 --props=out/live-butterfly/render-props.json --codec=h264 --audio-codec=aac --concurrency=1 --image-format=png --disallow-parallel-encoding",
+    "generate:water:live": "node --env-file-if-exists=.env.local scripts/live-butterfly.mjs --water",
+    "render:water:live": "remotion render src/video.jsx WaterCycleLive out/live-water/water-cycle.mp4 --props=out/live-water/render-props.json --codec=h264 --audio-codec=aac --concurrency=1 --image-format=png --disallow-parallel-encoding",
+    "generate:tanstack-query:live": "node --env-file-if-exists=.env.local scripts/live-butterfly.mjs --tanstack-query",
+    "render:tanstack-query:live": "remotion render src/video.jsx TanStackQueryLive out/live-tanstack-query/tanstack-query.mp4 --props=out/live-tanstack-query/render-props.json --codec=h264 --audio-codec=aac --concurrency=1 --image-format=png --disallow-parallel-encoding",
+    "render:msft": "remotion render src/video.jsx MsftAnalysis out/msft-stock-analysis.mp4 --codec=h264 --audio-codec=aac --concurrency=1 --image-format=png --disallow-parallel-encoding",
+    "studio": "node --env-file-if-exists=.env.local studio/server.mjs"
+  },
+  "dependencies": {
+    "@fontsource/gelasio": "^5.3.0",
+    "@fontsource/pt-sans": "^5.3.0",
+    "@remotion/cli": "^4.0.548",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1",
+    "remotion": "^4.0.548"
+  },
+  "devDependencies": {
+    "mespeak": "^2.0.2"
+  }
+}

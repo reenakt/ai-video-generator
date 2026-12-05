@@ -1,0 +1,248 @@
+{
+  "intro": {
+    "audio": "fixtures/intro.wav",
+    "durationInFrames": 300,
+    "beats": [
+      {
+        "cue": "principal",
+        "caption": "Start with $100.",
+        "startFrame": 0,
+        "endFrame": 42
+      },
+      {
+        "cue": "interest",
+        "caption": "At 10%, it earns $10 in year one.",
+        "startFrame": 90,
+        "endFrame": 161
+      },
+      {
+        "cue": "balance",
+        "caption": "Now you have $110.",
+        "startFrame": 210,
+        "endFrame": 258
+      }
+    ]
+  },
+  "growth": {
+    "audio": "fixtures/growth.wav",
+    "durationInFrames": 300,
+    "beats": [
+      {
+        "cue": "base",
+        "caption": "In year two, use the new balance.",
+        "startFrame": 0,
+        "endFrame": 44
+      },
+      {
+        "cue": "rate",
+        "caption": "10% of $110 is $11.",
+        "startFrame": 91,
+        "endFrame": 168
+      },
+      {
+        "cue": "total",
+        "caption": "That brings your total to $121.",
+        "startFrame": 210,
+        "endFrame": 286
+      }
+    ]
+  },
+  "growthRevised": {
+    "audio": "fixtures/growthRevised.wav",
+    "durationInFrames": 360,
+    "beats": [
+      {
+        "cue": "base",
+        "caption": "In year two, use the new balance.",
+        "startFrame": 0,
+        "endFrame": 44
+      },
+      {
+        "cue": "rate",
+        "caption": "10% of your first $100 is $10.",
+        "startFrame": 91,
+        "endFrame": 166
+      },
+      {
+        "cue": "extra",
+        "caption": "10% of last year\u2019s interest is $1 extra.",
+        "startFrame": 181,
+        "endFrame": 252
+      },
+      {
+        "cue": "total",
+        "caption": "That brings your total to $121.",
+        "startFrame": 270,
+        "endFrame": 346
+      }
+    ]
+  },
+  "comparison": {
+    "audio": "fixtures/comparison.wav",
+    "durationInFrames": 300,
+    "beats": [
+      {
+        "cue": "simple",
+        "caption": "Simple interest leaves you with $120.",
+        "startFrame": 0,
+        "endFrame": 95
+      },
+      {
+        "cue": "compound",
+        "caption": "Compound interest leaves you with $121.",
+        "startFrame": 121,
+        "endFrame": 201
+      },
+      {
+        "cue": "difference",
+        "caption": "That extra dollar is interest on interest.",
+        "startFrame": 210,
+        "endFrame": 262
+      }
+    ]
+  },
+  "butterflyEgg": {
+    "audio": "fixtures/butterflyEgg.wav",
+    "durationInFrames": 210,
+    "beats": [
+      {
+        "cue": "stage",
+        "caption": "A butterfly begins as a tiny egg on a leaf.",
+        "startFrame": 0,
+        "endFrame": 74
+      },
+      {
+        "cue": "detail",
+        "caption": "A caterpillar grows inside the egg.",
+        "startFrame": 120,
+        "endFrame": 176
+      }
+    ]
+  },
+  "butterflyLarva": {
+    "audio": "fixtures/butterflyLarva.wav",
+    "durationInFrames": 240,
+    "beats": [
+      {
+        "cue": "stage",
+        "caption": "The egg hatches, and a caterpillar crawls out.",
+        "startFrame": 0,
+        "endFrame": 81
+      },
+      {
+        "cue": "detail",
+        "caption": "It eats leaves, grows, and sheds its skin.",
+        "startFrame": 120,
+        "endFrame": 204
+      }
+    ]
+  },
+  "butterflyPupa": {
+    "audio": "fixtures/butterflyPupa.wav",
+    "durationInFrames": 240,
+    "beats": [
+      {
+        "cue": "stage",
+        "caption": "The grown caterpillar forms a chrysalis.",
+        "startFrame": 0,
+        "endFrame": 66
+      },
+      {
+        "cue": "detail",
+        "caption": "Inside, its body changes into a butterfly.",
+        "startFrame": 120,
+        "endFrame": 206
+      }
+    ]
+  },
+  "butterflyAdult": {
+    "audio": "fixtures/butterflyAdult.wav",
+    "durationInFrames": 210,
+    "beats": [
+      {
+        "cue": "stage",
+        "caption": "The adult butterfly emerges and opens its wings.",
+        "startFrame": 0,
+        "endFrame": 81
+      },
+      {
+        "cue": "detail",
+        "caption": "It can lay eggs, starting the cycle again.",
+        "startFrame": 120,
+        "endFrame": 196
+      }
+    ]
+  },
+  "msftPrice": {
+    "audio": "fixtures/msftPrice.wav",
+    "durationInFrames": 240,
+    "beats": [
+      {
+        "cue": "stage",
+        "caption": "Microsoft closed at $467.11 on Dec. 3, 2026.",
+        "startFrame": 0,
+        "endFrame": 102
+      },
+      {
+        "cue": "detail",
+        "caption": "That is about 24.4\u00d7 trailing GAAP earnings.",
+        "startFrame": 120,
+        "endFrame": 193
+      }
+    ]
+  },
+  "msftEarnings": {
+    "audio": "fixtures/msftEarnings.wav",
+    "durationInFrames": 240,
+    "beats": [
+      {
+        "cue": "stage",
+        "caption": "Quarterly revenue rose 19% year over year.",
+        "startFrame": 0,
+        "endFrame": 89
+      },
+      {
+        "cue": "detail",
+        "caption": "Azure revenue grew 48% year over year.",
+        "startFrame": 120,
+        "endFrame": 182
+      }
+    ]
+  },
+  "msftSpending": {
+    "audio": "fixtures/msftSpending.wav",
+    "durationInFrames": 240,
+    "beats": [
+      {
+        "cue": "stage",
+        "caption": "Microsoft reported $45.2B in capital expenditures.",
+        "startFrame": 0,
+        "endFrame": 109
+      },
+      {
+        "cue": "detail",
+        "caption": "Free cash flow was $18.6B.",
+        "startFrame": 120,
+        "endFrame": 196
+      }
+    ]
+  },
+  "msftWatch": {
+    "audio": "fixtures/msftWatch.wav",
+    "durationInFrames": 240,
+    "beats": [
+      {
+        "cue": "stage",
+        "caption": "Strong cloud growth supports the earnings outlook.",
+        "startFrame": 0,
+        "endFrame": 79
+      },
+      {
+        "cue": "detail",
+        "caption": "Watch whether cash flow keeps pace with investment.",
+        "startFrame": 120,
+        "endFrame": 201
+      }
+    ]
+  }
+}

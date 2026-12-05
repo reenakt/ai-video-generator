@@ -1,0 +1,135 @@
+{
+  "intro": [
+    {"seconds": 3, "speech": "Start with one hundred dollars.", "caption": "Start with $100.", "cue": "principal"},
+    {"seconds": 4, "speech": "At ten percent, it earns ten dollars in year one.", "caption": "At 10%, it earns $10 in year one.", "cue": "interest"},
+    {"seconds": 3, "speech": "Now you have one hundred ten dollars.", "caption": "Now you have $110.", "cue": "balance"}
+  ],
+  "growth": [
+    {"seconds": 3, "speech": "In year two, use the new balance.", "caption": "In year two, use the new balance.", "cue": "base"},
+    {"seconds": 4, "speech": "Ten percent of one hundred ten dollars is eleven dollars.", "caption": "10% of $110 is $11.", "cue": "rate"},
+    {"seconds": 3, "speech": "That brings your total to one hundred twenty-one dollars.", "caption": "That brings your total to $121.", "cue": "total"}
+  ],
+  "growthRevised": [
+    {"seconds": 3, "speech": "In year two, use the new balance.", "caption": "In year two, use the new balance.", "cue": "base"},
+    {"seconds": 3, "speech": "Ten percent of your first hundred dollars is ten dollars.", "caption": "10% of your first $100 is $10.", "cue": "rate"},
+    {"seconds": 3, "speech": "Ten percent of last year's interest is one extra dollar.", "caption": "10% of last year’s interest is $1 extra.", "cue": "extra"},
+    {"seconds": 3, "speech": "That brings your total to one hundred twenty-one dollars.", "caption": "That brings your total to $121.", "cue": "total"}
+  ],
+  "comparison": [
+    {"seconds": 4, "speech": "With simple interest, you would end up with one hundred twenty dollars.", "caption": "Simple interest leaves you with $120.", "cue": "simple"},
+    {"seconds": 3, "speech": "Compound interest gives you one hundred twenty-one dollars.", "caption": "Compound interest leaves you with $121.", "cue": "compound"},
+    {"seconds": 3, "speech": "That extra dollar is interest on interest.", "caption": "That extra dollar is interest on interest.", "cue": "difference"}
+  ],
+  "butterflyEgg": [
+    {
+      "seconds": 4,
+      "speech": "A butterfly begins as a tiny egg on a leaf.",
+      "caption": "A butterfly begins as a tiny egg on a leaf.",
+      "cue": "stage"
+    },
+    {
+      "seconds": 3,
+      "speech": "A caterpillar grows inside the egg.",
+      "caption": "A caterpillar grows inside the egg.",
+      "cue": "detail"
+    }
+  ],
+  "butterflyLarva": [
+    {
+      "seconds": 4,
+      "speech": "The egg hatches, and a caterpillar crawls out.",
+      "caption": "The egg hatches, and a caterpillar crawls out.",
+      "cue": "stage"
+    },
+    {
+      "seconds": 4,
+      "speech": "It eats leaves, grows, and sheds its skin.",
+      "caption": "It eats leaves, grows, and sheds its skin.",
+      "cue": "detail"
+    }
+  ],
+  "butterflyPupa": [
+    {
+      "seconds": 4,
+      "speech": "The grown caterpillar forms a chrysalis.",
+      "caption": "The grown caterpillar forms a chrysalis.",
+      "cue": "stage"
+    },
+    {
+      "seconds": 4,
+      "speech": "Inside, its body changes into a butterfly.",
+      "caption": "Inside, its body changes into a butterfly.",
+      "cue": "detail"
+    }
+  ],
+  "butterflyAdult": [
+    {
+      "seconds": 4,
+      "speech": "The adult butterfly emerges and opens its wings.",
+      "caption": "The adult butterfly emerges and opens its wings.",
+      "cue": "stage"
+    },
+    {
+      "seconds": 3,
+      "speech": "It can lay eggs, starting the cycle again.",
+      "caption": "It can lay eggs, starting the cycle again.",
+      "cue": "detail"
+    }
+  ],
+  "msftPrice": [
+    {
+      "seconds": 4,
+      "speech": "Microsoft closed near four hundred sixty-seven dollars.",
+      "caption": "Microsoft closed at $467.11 on Dec. 3, 2026.",
+      "cue": "stage"
+    },
+    {
+      "seconds": 4,
+      "speech": "That is about twenty-four times trailing earnings.",
+      "caption": "That is about 24.4\u00d7 trailing GAAP earnings.",
+      "cue": "detail"
+    }
+  ],
+  "msftEarnings": [
+    {
+      "seconds": 4,
+      "speech": "Quarterly revenue rose nineteen percent year over year.",
+      "caption": "Quarterly revenue rose 19% year over year.",
+      "cue": "stage"
+    },
+    {
+      "seconds": 4,
+      "speech": "Azure revenue grew forty-eight percent.",
+      "caption": "Azure revenue grew 48% year over year.",
+      "cue": "detail"
+    }
+  ],
+  "msftSpending": [
+    {
+      "seconds": 4,
+      "speech": "Microsoft reported over forty-five billion in capital spending.",
+      "caption": "Microsoft reported $45.2B in capital expenditures.",
+      "cue": "stage"
+    },
+    {
+      "seconds": 4,
+      "speech": "Free cash flow was eighteen point six billion.",
+      "caption": "Free cash flow was $18.6B.",
+      "cue": "detail"
+    }
+  ],
+  "msftWatch": [
+    {
+      "seconds": 4,
+      "speech": "Strong cloud growth supports the earnings outlook.",
+      "caption": "Strong cloud growth supports the earnings outlook.",
+      "cue": "stage"
+    },
+    {
+      "seconds": 4,
+      "speech": "Watch whether cash flow keeps pace with investment.",
+      "caption": "Watch whether cash flow keeps pace with investment.",
+      "cue": "detail"
+    }
+  ]
+}
