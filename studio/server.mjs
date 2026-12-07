@@ -2,69 +2,32 @@ import {createServer} from 'node:http';
 import {createHash, randomBytes, randomUUID, scrypt, timingSafeEqual} from 'node:crypto';
 import {createReadStream, mkdirSync, readFileSync, statSync} from 'node:fs';
 import {join, resolve} from 'node:path';
+import {rm} from 'node:fs/promises';
 import {fileURLToPath} from 'node:url';
-import {DatabaseSync} from 'node:sqlite';
+import {sqliteDatabase, postgresDatabase} from './database.mjs';
+import {hostedSettings, authenticateHosted, uploadVideo, streamHostedVideo} from './hosted.mjs';
 import {promisify} from 'node:util';
-import {config, createStory, renderStory, sceneIds} from './pipeline.mjs';
-import {validateStoryboard} from '../scripts/live-butterfly.mjs';
+import {config, createStory, renderStory} from './pipeline.mjs';
+import {durations} from '../src/scene-design.mjs';
+import {reviseCreatorScene, validateCreatorStory} from './storyboard.mjs';
 
 const hashPassword = promisify(scrypt);
 const root = fileURLToPath(new URL('../', import.meta.url));
 const dataDir = resolve(process.env.STUDIO_DATA_DIR ?? join(root, '.studio'));
 const renders = join(dataDir, 'renders');
 mkdirSync(renders, {recursive: true, mode: 0o700});
-const db = new DatabaseSync(join(dataDir, 'studio.sqlite'));
-db.exec(`
-  PRAGMA journal_mode=WAL;
-  PRAGMA foreign_keys=ON;
-  PRAGMA busy_timeout=5000;
-  CREATE TABLE IF NOT EXISTS accounts (
-    id TEXT PRIMARY KEY, email TEXT NOT NULL UNIQUE, salt TEXT NOT NULL, password_hash TEXT NOT NULL
-  );
-  CREATE TABLE IF NOT EXISTS sessions (
-    token_hash TEXT PRIMARY KEY, account_id TEXT NOT NULL REFERENCES accounts(id), expires INTEGER NOT NULL
-  );
-  CREATE TABLE IF NOT EXISTS projects (
-    id TEXT PRIMARY KEY, owner_id TEXT NOT NULL REFERENCES accounts(id), title TEXT NOT NULL,
-    brief TEXT NOT NULL, version INTEGER NOT NULL DEFAULT 1, sample INTEGER NOT NULL DEFAULT 0,
-    revision_id TEXT, ready_job_id TEXT, updated_at TEXT NOT NULL
-  );
-  CREATE TABLE IF NOT EXISTS revisions (
-    id TEXT PRIMARY KEY, project_id TEXT NOT NULL REFERENCES projects(id),
-    storyboard TEXT NOT NULL, created_at TEXT NOT NULL
-  );
-  CREATE TABLE IF NOT EXISTS jobs (
-    id TEXT PRIMARY KEY, project_id TEXT NOT NULL REFERENCES projects(id), kind TEXT NOT NULL,
-    state TEXT NOT NULL, stage TEXT NOT NULL, project_version INTEGER NOT NULL, payload TEXT NOT NULL,
-    revision_id TEXT REFERENCES revisions(id), recipe TEXT, sample INTEGER NOT NULL,
-    error TEXT, created_at TEXT NOT NULL
-  );
-  CREATE UNIQUE INDEX IF NOT EXISTS jobs_revision_render
-    ON jobs(revision_id) WHERE kind='render';
-  CREATE INDEX IF NOT EXISTS projects_owner ON projects(owner_id, updated_at);
-  CREATE INDEX IF NOT EXISTS jobs_project ON jobs(project_id, created_at);
-`);
-
-function get(sql, ...args) { return db.prepare(sql).get(...args); }
-function run(sql, ...args) { return db.prepare(sql).run(...args); }
-function all(sql, ...args) { return db.prepare(sql).all(...args); }
-function transaction(work) {
-  db.exec('BEGIN IMMEDIATE');
-  try {
-    const value = work();
-    db.exec('COMMIT');
-    return value;
-  } catch (error) {
-    db.exec('ROLLBACK');
-    throw error;
-  }
-}
+const hosted = process.env.STUDIO_MODE === 'hosted';
+const role = process.env.STUDIO_ROLE ?? 'web';
+const settings = hosted ? hostedSettings(role) : null;
+const {get, run, all, transaction, postgres} = hosted
+  ? postgresDatabase(settings)
+  : sqliteDatabase(join(dataDir, 'studio.sqlite'));
+const lockRow = postgres ? ' FOR UPDATE' : '';
 
 const now = () => new Date().toISOString();
 const sha256 = (token) => createHash('sha256').update(token).digest('hex');
 const sessionToken = (req) => /(?:^|;\s*)studio_session=([a-f0-9]{64})(?:;|$)/u.exec(req.headers.cookie ?? '')?.[1];
-const hours = 60 * 60 * 1000;
-const cookie = (value, seconds) => `studio_session=${value}; Path=/; HttpOnly; SameSite=Strict; Max-Age=${seconds}`;
+const cookie = (value, seconds) => `studio_session=${value}; Path=/; HttpOnly; SameSite=Strict; Max-Age=${seconds}${hosted ? '; Secure' : ''}`;
 const problem = (status, message) => Object.assign(new Error(message), {status});
 
 function send(res, status, value) {
@@ -104,121 +67,211 @@ async function authenticate(req, res, mode) {
       typeof password !== 'string' || password.length < 8 || password.length > 200) {
     throw problem(400, 'Enter a valid email and a password of 8–200 characters.');
   }
-  let account = get('SELECT * FROM accounts WHERE email=?', email);
-  if (mode === 'register') {
-    if (account) throw problem(409, 'An account already exists for this email.');
-    const id = randomUUID();
-    const salt = randomBytes(16).toString('hex');
-    const passwordHash = (await hashPassword(password, salt, 64)).toString('hex');
-    const inserted = run('INSERT OR IGNORE INTO accounts VALUES (?,?,?,?)', id, email, salt, passwordHash);
-    if (!inserted.changes) throw problem(409, 'An account already exists for this email.');
-    account = {id, email};
+  let maxAge = 7 * 24 * 3600;
+  let account;
+  if (hosted) {
+    const identity = await authenticateHosted(settings, mode, email, password);
+    if (mode === 'register') return send(res, 201, {confirmEmail: true});
+    maxAge = identity.expiresIn;
+    await run("INSERT INTO accounts (id,email,salt,password_hash) VALUES (?,?,'','') ON CONFLICT(id) DO UPDATE SET email=excluded.email", identity.id, identity.email);
+    account = identity;
   } else {
-    const salted = await hashPassword(password, account?.salt ?? 'studio invalid account', 64);
-    if (!account || !timingSafeEqual(salted, Buffer.from(account.password_hash, 'hex'))) {
-      throw problem(401, 'Email or password is incorrect.');
+    account = await get('SELECT * FROM accounts WHERE email=?', email);
+    if (mode === 'register') {
+      if (account) throw problem(409, 'An account already exists for this email.');
+      const id = randomUUID();
+      const salt = randomBytes(16).toString('hex');
+      const passwordHash = (await hashPassword(password, salt, 64)).toString('hex');
+      const inserted = await run('INSERT INTO accounts VALUES (?,?,?,?) ON CONFLICT(email) DO NOTHING', id, email, salt, passwordHash);
+      if (!inserted.changes) throw problem(409, 'An account already exists for this email.');
+      account = {id, email};
+    } else {
+      const salted = await hashPassword(password, account?.salt ?? 'studio invalid account', 64);
+      if (!account || !timingSafeEqual(salted, Buffer.from(account.password_hash, 'hex'))) {
+        throw problem(401, 'Email or password is incorrect.');
+      }
     }
   }
   const token = randomBytes(32).toString('hex');
-  run('DELETE FROM sessions WHERE expires<=?', Date.now());
-  run('INSERT INTO sessions VALUES (?,?,?)', sha256(token), account.id, Date.now() + 7 * 24 * hours);
-  res.setHeader('Set-Cookie', cookie(token, 7 * 24 * 3600));
+  await run('DELETE FROM sessions WHERE expires<=?', Date.now());
+  await run('INSERT INTO sessions VALUES (?,?,?)', sha256(token), account.id, Date.now() + maxAge * 1000);
+  res.setHeader('Set-Cookie', cookie(token, maxAge));
   send(res, mode === 'register' ? 201 : 200, {email: account.email});
 }
 
-function projectView(project) {
-  const revision = project.revision_id && get('SELECT * FROM revisions WHERE id=?', project.revision_id);
-  const job = get('SELECT id,kind,state,stage,error,revision_id FROM jobs WHERE project_id=? ORDER BY rowid DESC LIMIT 1', project.id);
-  const ready = project.ready_job_id && get('SELECT id,revision_id FROM jobs WHERE id=?', project.ready_job_id);
+const queueOrder = postgres ? 'queue_order' : 'rowid';
+
+async function projectView(project) {
+  const revision = project.revision_id && await get('SELECT * FROM revisions WHERE id=?', project.revision_id);
+  const job = await get(`SELECT id,kind,state,stage,error,revision_id FROM jobs WHERE project_id=? ORDER BY ${queueOrder} DESC LIMIT 1`, project.id);
+  const ready = project.ready_job_id && await get('SELECT id,revision_id FROM jobs WHERE id=?', project.ready_job_id);
   return {
     id: project.id, title: project.title, brief: project.brief, version: project.version,
-    updatedAt: project.updated_at, sample: Boolean(project.sample),
+    updatedAt: project.updated_at, sample: Boolean(project.sample), targetSeconds: project.target_seconds,
     revision: revision ? {id: revision.id, ...JSON.parse(revision.storyboard)} : null,
     job: job ?? null,
     preview: ready ? {revisionId: ready.revision_id, url: `/api/projects/${project.id}/video/${ready.id}`} : null,
   };
 }
 
-function requireVersion(project, data) {
-  const current = get('SELECT * FROM projects WHERE id=?', project.id);
+async function requireVersion(project, data) {
+  const current = await get('SELECT * FROM projects WHERE id=?' + lockRow, project.id);
   if (current.version !== data.version) throw problem(409, 'This project changed in another tab. Reload it before continuing.');
   return current;
 }
 
-function requireIdle(project) {
-  if (get("SELECT id FROM jobs WHERE project_id=? AND state IN ('queued','running')", project.id)) {
+async function requireIdle(project) {
+  if (await get("SELECT id FROM jobs WHERE project_id=? AND state IN ('queued','running')", project.id)) {
     throw problem(409, 'This project already has work in progress.');
   }
 }
 
-function validatedStory(data) {
+function validatedStory(data, target) {
   try {
-    const {title, scenes} = validateStoryboard(data, sceneIds);
-    return {title, scenes: scenes.map(({id, detail, lines}) => ({id, detail, lines}))};
+    return validateCreatorStory(data, target);
   } catch (error) {
     throw problem(422, error.message);
   }
 }
 
-function storeStory(project, story) {
+async function storeStory(project, story) {
   const revision = randomUUID();
-  run('INSERT INTO revisions VALUES (?,?,?,?)', revision, project.id, JSON.stringify(story), now());
-  run('UPDATE projects SET revision_id=?, title=?, version=version+1, updated_at=? WHERE id=?',
+  await run('INSERT INTO revisions VALUES (?,?,?,?)', revision, project.id, JSON.stringify(story), now());
+  await run('UPDATE projects SET revision_id=?, title=?, version=version+1, updated_at=? WHERE id=?',
     revision, story.title, now(), project.id);
   return revision;
 }
 
-function makeJob(project, kind, payload, revision = null) {
+function renderRecipe(project, savedRecipe) {
+  if (project.sample) return null;
+  const {elevenKey, voice, voiceModel} = config();
+  const saved = savedRecipe && JSON.parse(savedRecipe);
+  const hasSavedVoice = Boolean(saved?.voice?.trim());
+  if ((!hosted && !elevenKey?.trim()) || (!hasSavedVoice && !voice?.trim())) {
+    throw problem(422, hosted ? 'The pilot narration voice is not configured.' :
+      'Set ELEVENLABS_API_KEY and ELEVENLABS_VOICE_ID in .env.local, then restart the studio.');
+  }
+  return hasSavedVoice ? savedRecipe : JSON.stringify({voice, voiceModel});
+}
+
+async function makeJob(project, kind, payload, revision = null) {
   const id = randomUUID();
-  const {voice, voiceModel} = config();
-  const recipe = kind === 'render' ? JSON.stringify({voice, voiceModel}) : null;
-  run(`INSERT INTO jobs
+  const recipe = kind === 'render' ? renderRecipe(project) : null;
+  await run(`INSERT INTO jobs
        (id,project_id,kind,state,stage,project_version,payload,revision_id,recipe,sample,created_at)
        VALUES (?,?,?,'queued','Queued',?,?,?,?,?,?)`,
   id, project.id, kind, project.version, JSON.stringify(payload), revision, recipe, project.sample, now());
 }
 
+const leaseLength = 90_000;
 let working = false;
+async function claimJob() {
+  if (!hosted) return transaction(async () => {
+    const job = await get("SELECT * FROM jobs WHERE state='queued' ORDER BY rowid LIMIT 1");
+    if (job) await run("UPDATE jobs SET state='running',stage='Starting' WHERE id=?", job.id);
+    return job;
+  });
+  return transaction(async () => {
+    const time = Date.now();
+    await run(`UPDATE jobs SET state='failed',stage='Needs attention',error='Worker stopped repeatedly. Retry this job.'
+      WHERE state='running' AND lease_until<=? AND attempts>=3`, time);
+    const job = await get(`SELECT * FROM jobs WHERE state='queued' OR
+      (state='running' AND lease_until<=? AND attempts<3)
+      ORDER BY queue_order LIMIT 1 FOR UPDATE SKIP LOCKED`, time);
+    if (!job) return null;
+    const lease = randomUUID();
+    await run(`UPDATE jobs SET state='running',stage='Starting',lease_id=?,lease_until=?,attempts=attempts+1
+      WHERE id=?`, lease, time + leaseLength, job.id);
+    return {...job, lease_id: lease};
+  });
+}
+
+async function requireLease(job) {
+  if (!hosted) return;
+  const active = await get("SELECT id FROM jobs WHERE id=? AND state='running' AND lease_id=? AND lease_until>? FOR UPDATE",
+    job.id, job.lease_id, Date.now());
+  if (!active) throw new Error('Job lease expired.');
+}
+
 async function work() {
   if (working) return;
   working = true;
   try {
     while (true) {
-      const job = transaction(() => {
-        const next = get("SELECT * FROM jobs WHERE state='queued' ORDER BY rowid LIMIT 1");
-        if (next) run("UPDATE jobs SET state='running',stage='Starting' WHERE id=?", next.id);
-        return next;
-      });
+      const job = await claimJob();
       if (!job) break;
-      const stage = (message) => run('UPDATE jobs SET stage=? WHERE id=?', message, job.id);
+      const heartbeat = hosted && setInterval(() => {
+        const time = Date.now();
+        void run("UPDATE jobs SET lease_until=? WHERE id=? AND lease_id=? AND state='running' AND lease_until>?",
+          time + leaseLength, job.id, job.lease_id, time).catch(() => console.error('Worker lease renewal failed.'));
+      }, 20_000);
+      const stage = async (message) => {
+        if (!hosted) return run('UPDATE jobs SET stage=? WHERE id=?', message, job.id);
+        const result = await run("UPDATE jobs SET stage=? WHERE id=? AND lease_id=? AND state='running' AND lease_until>?",
+          message, job.id, job.lease_id, Date.now());
+        if (!result.changes) throw new Error('Job lease expired.');
+      };
       try {
-        const project = get('SELECT * FROM projects WHERE id=?', job.project_id);
-        if (job.kind === 'storyboard') {
-          stage('Writing storyboard');
-          const {brief} = JSON.parse(job.payload);
-          const story = validatedStory(await createStory(brief, job.sample));
-          transaction(() => {
-            const current = get('SELECT version FROM projects WHERE id=?', job.project_id);
+        const project = await get('SELECT * FROM projects WHERE id=?', job.project_id);
+        if (job.kind === 'storyboard' || job.kind === 'scene-revision') {
+          const {brief, targetSeconds, instruction, sceneId} = JSON.parse(job.payload);
+          const isEdit = job.kind === 'scene-revision';
+          await stage(isEdit ? 'Revising the selected scene' : 'Writing storyboard');
+          const previous = isEdit && await get('SELECT storyboard FROM revisions WHERE id=? AND project_id=?',
+            job.revision_id, job.project_id);
+          const story = validatedStory(isEdit
+            ? await reviseCreatorScene(config(), JSON.parse(previous.storyboard), sceneId, instruction)
+            : await createStory(brief, job.sample, targetSeconds));
+          await transaction(async () => {
+            const current = await get('SELECT version FROM projects WHERE id=?' + lockRow, job.project_id);
+            await requireLease(job);
             if (current.version !== job.project_version) throw new Error('Draft changed during generation. Generate a new storyboard from the saved brief.');
-            const revision = storeStory(project, story);
-            run("UPDATE jobs SET state='succeeded',stage='Storyboard ready',revision_id=? WHERE id=?", revision, job.id);
+            const revision = await storeStory(project, story);
+            await run("UPDATE jobs SET state='succeeded',stage='Storyboard ready',revision_id=? WHERE id=?", revision, job.id);
           });
         } else {
-          const revision = get('SELECT storyboard FROM revisions WHERE id=? AND project_id=?', job.revision_id, job.project_id);
-          await renderStory(job, JSON.parse(revision.storyboard), renders, stage);
-          transaction(() => {
-            run("UPDATE jobs SET state='succeeded',stage='Video ready' WHERE id=?", job.id);
-            run('UPDATE projects SET ready_job_id=?,updated_at=? WHERE id=?', job.id, now(), job.project_id);
-          });
+          const revision = await get('SELECT storyboard FROM revisions WHERE id=? AND project_id=?', job.revision_id, job.project_id);
+          const outputDir = hosted ? join(renders, job.lease_id) : renders;
+          let artifact;
+          try {
+            await renderStory(job, JSON.parse(revision.storyboard), outputDir, stage);
+            if (hosted) {
+              await stage('Storing video');
+              artifact = `${job.project_id}/${job.id}/${job.lease_id}.mp4`;
+              await uploadVideo(settings, artifact, join(outputDir, job.id + '.mp4'));
+            }
+            await transaction(async () => {
+              await get('SELECT id FROM projects WHERE id=?' + lockRow, job.project_id);
+              await requireLease(job);
+              if (hosted) {
+                await run("UPDATE jobs SET state='succeeded',stage='Video ready',artifact=? WHERE id=?", artifact, job.id);
+              } else {
+                await run("UPDATE jobs SET state='succeeded',stage='Video ready' WHERE id=?", job.id);
+              }
+              await run('UPDATE projects SET ready_job_id=?,updated_at=? WHERE id=?', job.id, now(), job.project_id);
+            });
+          } finally {
+            if (hosted) await rm(outputDir, {recursive: true, force: true}).catch(() => {});
+          }
         }
       } catch (error) {
-        run("UPDATE jobs SET state='failed',stage='Needs attention',error=? WHERE id=?", error.message, job.id);
+        const message = !hosted || (!error.code && !/^(fetch failed|connect |timeout)/iu.test(error.message))
+          ? error.message : 'Worker could not complete this job. Retry it from the studio.';
+        if (hosted) {
+          await run("UPDATE jobs SET state='failed',stage='Needs attention',error=? WHERE id=? AND lease_id=? AND lease_until>?",
+            message, job.id, job.lease_id, Date.now());
+        } else {
+          await run("UPDATE jobs SET state='failed',stage='Needs attention',error=? WHERE id=?", message, job.id);
+        }
+      } finally {
+        if (heartbeat) clearInterval(heartbeat);
       }
     }
   } finally {
     working = false;
   }
 }
+
 
 function streamMedia(req, res, id) {
   const file = join(renders, id + '.mp4');
@@ -256,6 +309,7 @@ const pages = new Map([
   ['/', ['index.html', 'text/html']],
   ['/studio.css', ['studio.css', 'text/css']],
   ['/studio.js', ['studio.js', 'text/javascript']],
+  ['/scene-design.mjs', ['../src/scene-design.mjs', 'text/javascript']],
   ['/moon-preset.mjs', ['../src/moon-preset.mjs', 'text/javascript']],
   ...['phase', 'orbit', 'light', 'cycle'].map((name) =>
     [`/assets/moon-${name}.jpg`, [`assets/moon-${name}.jpg`, 'image/jpeg']]),
@@ -264,17 +318,22 @@ const pages = new Map([
   ['/assets/pt-sans-400.woff2', ['../node_modules/@fontsource/pt-sans/files/pt-sans-latin-400-normal.woff2', 'font/woff2']],
   ['/assets/pt-sans-700.woff2', ['../node_modules/@fontsource/pt-sans/files/pt-sans-latin-700-normal.woff2', 'font/woff2']],
 ]);
-const port = Number(process.env.STUDIO_PORT ?? 4173);
-const host = '127.0.0.1';
+const port = Number(process.env.PORT ?? process.env.STUDIO_PORT ?? 4173);
+const host = hosted ? '0.0.0.0' : '127.0.0.1';
+const localOrigin = (req) => 'http://' + req.headers.host;
 
-const server = createServer(async (req, res) => {
+export const server = createServer(async (req, res) => {
   res.setHeader('Cache-Control', 'no-store');
   res.setHeader('X-Content-Type-Options', 'nosniff');
   res.setHeader('Content-Security-Policy', "default-src 'self'; object-src 'none'; frame-ancestors 'none'; base-uri 'none'");
   try {
-    if (![host + ':' + port, 'localhost:' + port].includes(req.headers.host)) throw problem(400, 'Invalid host.');
+    if (!hosted && ![host + ':' + port, 'localhost:' + port].includes(req.headers.host)) throw problem(400, 'Invalid host.');
     const pathname = new URL(req.url, `http://${host}`).pathname;
     const method = req.method;
+    if (method === 'GET' && pathname === '/health') {
+      await get('SELECT 1 AS ok');
+      return send(res, 200, {ok: true});
+    }
     if (method === 'GET' && pages.has(pathname)) {
       const [name, type] = pages.get(pathname);
       const asset = readFileSync(new URL(name, import.meta.url));
@@ -283,92 +342,126 @@ const server = createServer(async (req, res) => {
     }
     if (!['GET', 'HEAD'].includes(method) &&
         (req.headers['sec-fetch-site'] === 'cross-site' ||
-         (req.headers.origin && req.headers.origin !== 'http://' + req.headers.host))) {
+         (req.headers.origin && req.headers.origin !== (settings?.origin ?? localOrigin(req))))) {
       throw problem(403, 'Cross-origin request rejected.');
     }
 
     if (method === 'POST' && pathname === '/api/register') return await authenticate(req, res, 'register');
     if (method === 'POST' && pathname === '/api/login') return await authenticate(req, res, 'login');
     const token = sessionToken(req);
-    const account = token && get(`SELECT a.id,a.email FROM sessions s JOIN accounts a ON a.id=s.account_id
+    const account = token && await get(`SELECT a.id,a.email FROM sessions s JOIN accounts a ON a.id=s.account_id
       WHERE s.token_hash=? AND s.expires>?`, sha256(token), Date.now());
-    if (!account) throw problem(401, 'Sign in to continue.');
+    if (!account || (hosted && !settings.allowed.has(account.email))) throw problem(401, 'Sign in to continue.');
     if (method === 'POST' && pathname === '/api/logout') {
-      run('DELETE FROM sessions WHERE token_hash=?', sha256(token));
+      await run('DELETE FROM sessions WHERE token_hash=?', sha256(token));
       res.setHeader('Set-Cookie', cookie('', 0));
       return send(res, 200, {});
     }
     if (method === 'GET' && pathname === '/api/me') return send(res, 200, {email: account.email});
     if (pathname === '/api/projects') {
       if (method === 'GET') {
-        return send(res, 200, all('SELECT * FROM projects WHERE owner_id=? ORDER BY updated_at DESC', account.id).map(projectView));
+        const projects = await all('SELECT * FROM projects WHERE owner_id=? ORDER BY updated_at DESC', account.id);
+        return send(res, 200, await Promise.all(projects.map(projectView)));
       }
       if (method === 'POST') {
         const data = await body(req);
         const sample = data.sample === true;
         const id = randomUUID();
-        run('INSERT INTO projects (id,owner_id,title,brief,sample,updated_at) VALUES (?,?,?,?,?,?)',
+        await run('INSERT INTO projects (id,owner_id,title,brief,sample,updated_at,target_seconds) VALUES (?,?,?,?,?,?,?)',
           id, account.id, sample ? 'Butterfly life cycle' : 'Untitled project',
-          sample ? 'Explain the butterfly life cycle to beginners.' : '', Number(sample), now());
-        return send(res, 201, projectView(get('SELECT * FROM projects WHERE id=?', id)));
+          sample ? 'Explain the butterfly life cycle to beginners.' : '', Number(sample), now(), sample ? 30 : 60);
+        return send(res, 201, await projectView(await get('SELECT * FROM projects WHERE id=?', id)));
       }
     }
     const match = /^\/api\/projects\/([\da-f-]{36})(?:\/(.+))?$/u.exec(pathname);
-    const project = match && get('SELECT * FROM projects WHERE id=? AND owner_id=?', match[1], account.id);
+    const project = match && await get('SELECT * FROM projects WHERE id=? AND owner_id=?', match[1], account.id);
     if (!project) throw problem(404, 'Project not found.');
     const action = match[2];
-    if (method === 'GET' && !action) return send(res, 200, projectView(project));
+    if (method === 'GET' && !action) return send(res, 200, await projectView(project));
     if (['GET', 'HEAD'].includes(method) && action?.startsWith('video/')) {
-      const ready = get("SELECT id FROM jobs WHERE id=? AND project_id=? AND kind='render' AND state='succeeded'", action.slice(6), project.id);
+      const ready = await get(`${postgres ? 'SELECT id,artifact' : 'SELECT id'} FROM jobs WHERE id=? AND project_id=? AND kind='render' AND state='succeeded'`, action.slice(6), project.id);
       if (!ready) throw problem(404, 'Video not found.');
+      if (hosted) return await streamHostedVideo(settings, req, res, ready.artifact);
       return streamMedia(req, res, ready.id);
     }
     if (!['POST', 'PATCH'].includes(method)) throw problem(404, 'Route not found.');
     const data = await body(req);
-    transaction(() => {
-      const current = requireVersion(project, data);
+    await transaction(async () => {
+      const current = await requireVersion(project, data);
       if (method === 'PATCH' && !action) {
         if (current.sample) throw problem(422, 'The sample brief is fixed. Create a project to write your own.');
         if (typeof data.brief !== 'string' || data.brief.length > 3000) throw problem(422, 'The brief can be up to 3,000 characters.');
-        if (data.brief !== current.brief) {
-          run('UPDATE projects SET brief=?,revision_id=NULL,version=version+1,updated_at=? WHERE id=?',
-            data.brief, now(), current.id);
+        const target = data.targetSeconds ?? current.target_seconds;
+        if (!durations.includes(target)) throw problem(422, 'Choose 30, 60, or 90 seconds.');
+        if (data.brief !== current.brief || target !== current.target_seconds) {
+          await run('UPDATE projects SET brief=?,target_seconds=?,revision_id=NULL,version=version+1,updated_at=? WHERE id=?',
+            data.brief, target, now(), current.id);
         }
       } else if (method === 'POST' && action === 'storyboard') {
-        requireIdle(current);
+        await requireIdle(current);
         if (!current.brief.trim()) throw problem(422, 'Describe what you want to explain first.');
-        makeJob(current, 'storyboard', {brief: current.brief});
+        await makeJob(current, 'storyboard', {brief: current.brief, targetSeconds: current.target_seconds});
       } else if (method === 'POST' && action === 'revision') {
-        requireIdle(current);
+        await requireIdle(current);
         if (current.sample) throw problem(422, 'The sample storyboard is fixed.');
         if (!current.revision_id || data.revisionId !== current.revision_id) throw problem(409, 'Reload the latest storyboard.');
-        storeStory(current, validatedStory(data.storyboard));
+        const story = validatedStory(data.storyboard, current.target_seconds);
+        const source = JSON.parse((await get('SELECT storyboard FROM revisions WHERE id=?', current.revision_id)).storyboard);
+        const previous = validateCreatorStory(source);
+        for (const [index, scene] of story.scenes.entries()) {
+          if (!scene.visual && previous.scenes[index].moonPreset) scene.moonPreset = true;
+        }
+        await storeStory(current, story);
+      } else if (method === 'POST' && action === 'scene-revision') {
+        await requireIdle(current);
+        if (current.sample) throw problem(422, 'Create a project to try scene edits.');
+        if (!current.revision_id || data.revisionId !== current.revision_id) throw problem(409, 'Reload the latest storyboard.');
+        const source = JSON.parse((await get('SELECT storyboard FROM revisions WHERE id=?', current.revision_id)).storyboard);
+        if (!source.scenes.some(({id}) => id === data.sceneId) || typeof data.instruction !== 'string' ||
+            !data.instruction.trim() || data.instruction.length > 1000) {
+          throw problem(422, 'Choose a scene and describe the change in 1–1,000 characters.');
+        }
+        await makeJob(current, 'scene-revision', {sceneId: data.sceneId, instruction: data.instruction.trim()}, current.revision_id);
       } else if (method === 'POST' && action === 'approve') {
         if (!current.revision_id || data.revisionId !== current.revision_id) throw problem(409, 'Approve the current storyboard first.');
-        const existing = get("SELECT * FROM jobs WHERE revision_id=? AND kind='render'", current.revision_id);
+        const existing = await get("SELECT * FROM jobs WHERE revision_id=? AND kind='render'", current.revision_id);
         if (existing?.state === 'failed') {
-          requireIdle(current);
-          run("UPDATE jobs SET state='queued',stage='Queued',error=NULL WHERE id=?", existing.id);
+          await requireIdle(current);
+          await run(`UPDATE jobs SET ${postgres ? 'queue_order=DEFAULT' : 'rowid=(SELECT MAX(rowid)+1 FROM jobs)'},
+            ${postgres ? 'attempts=0,' : ''}
+            state='queued',stage='Queued',error=NULL,recipe=? WHERE id=?`,
+          renderRecipe(current, existing.recipe), existing.id);
         } else if (!existing) {
-          requireIdle(current);
-          makeJob(current, 'render', {}, current.revision_id);
+          await requireIdle(current);
+          await makeJob(current, 'render', {}, current.revision_id);
         }
       } else {
         throw problem(404, 'Route not found.');
       }
     });
     send(res, method === 'PATCH' || action === 'revision' ? 200 : 202,
-      projectView(get('SELECT * FROM projects WHERE id=?', project.id)));
-    void work().catch(console.error);
+      await projectView(await get('SELECT * FROM projects WHERE id=?', project.id)));
+    if (!hosted && server.listening) void work().catch(console.error);
   } catch (error) {
     if (res.headersSent) return res.destroy();
-    if (!error.status) console.error(error);
+    if (!error.status) console.error(hosted ? 'Hosted request failed.' : error);
     send(res, error.status ?? 500, {error: error.status ? error.message : 'The studio could not complete that request.'});
   }
 });
 
-server.listen(port, host, () => {
-  run("UPDATE jobs SET state='queued',stage='Resuming' WHERE state='running'");
-  console.log(`AI Explainer Studio is running at http://${host}:${port}`);
-  void work().catch(console.error);
-});
+if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+  if (hosted && role === 'worker') {
+    await get('SELECT 1 FROM jobs LIMIT 1');
+    setInterval(() => void work().catch(() => console.error('Worker database operation failed.')), 2000);
+    void work().catch(() => console.error('Worker database operation failed.'));
+  } else {
+    if (hosted) await get('SELECT 1 FROM jobs LIMIT 1');
+    server.listen(port, host, async () => {
+      if (!hosted) {
+        await run("UPDATE jobs SET state='queued',stage='Resuming' WHERE state='running'");
+        void work().catch(console.error);
+      }
+      console.log(`AI Explainer Studio is running on port ${port}`);
+    });
+  }
+}

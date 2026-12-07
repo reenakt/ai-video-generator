@@ -2,6 +2,8 @@ import React from 'react';
 import {AbsoluteFill, Audio, Sequence, interpolate, staticFile, useCurrentFrame} from 'remotion';
 import timing from './timing.json';
 import {MoonDiagram} from './moon.jsx';
+import {MotionTemplate} from './motion-template.jsx';
+import {visualFor} from './scene-design.mjs';
 import {moonVisuals} from './moon-preset.mjs';
 
 const butterflyStages = [
@@ -106,9 +108,11 @@ function Stage({stage, index, track, title, stages}) {
         height: 8, flex: 1, borderRadius: 4, background: position <= index ? ink : '#18342833',
       }} />)}
     </div>
-    <h1 style={{fontSize: stage.code || stage.id.startsWith('water') ? 112 : 132, margin: '44px 0 55px', lineHeight: 1, letterSpacing: -5}}>{stage.title}</h1>
+    <h1 style={{fontSize: stage.visual ? 84 : stage.code || stage.id.startsWith('water') ? 112 : 132, margin: '44px 0 55px', lineHeight: 1, letterSpacing: -5}}>{stage.title}</h1>
     <div style={{opacity: reveal, transform: `translateY(${20 * (1 - reveal)}px)`}}>
-      {stage.moon ? <MoonDiagram index={index} frame={frame} track={track} /> : <Specimen stage={stage} />}
+      {stage.moon ? <MoonDiagram index={index} frame={frame} track={track} />
+        : stage.visual ? <MotionTemplate visual={stage.visual} frame={frame} track={track} />
+        : <Specimen stage={stage} />}
     </div>
     {!stage.id.startsWith('creator') && frame >= beats[1].startFrame && <div style={{
       textAlign: 'center', fontWeight: 700, marginTop: 50, fontSize: 57,
@@ -147,10 +151,10 @@ export function MsftAnalysis() {
 export function CreatorVideo({tracks, title, scenes}) {
   if (!tracks || !scenes) return null;
   const colors = ['#dedcfb', '#d1eee9', '#ffe6c5', '#dceafb'];
-  const moon = Boolean(moonVisuals(title, scenes));
-  const stages = scenes.map(({id, detail}, index) => ({
-    id, title: ['Introduction', 'How it works', 'An example', 'Takeaway'][index], color: colors[index], tag: `SCENE ${index + 1}`,
-    code: [detail], detail, moon,
+  const moon = moonVisuals(title, scenes);
+  const stages = scenes.map((scene, index) => ({
+    id: scene.id, title: scene.detail, color: colors[index % colors.length],
+    detail: scene.detail, moon: moon[index], visual: visualFor(scene),
   }));
   return <Cycle title={title} tracks={tracks} stages={stages} />;
 }

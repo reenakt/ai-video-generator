@@ -19,20 +19,21 @@ const topics = {
 };
 const fps = 30;
 const sampleRate = 24000;
-const schemaFor = (stages) => ({
+const schemaFor = (stages, visualSchema) => ({
   type: 'object',
   properties: {
     title: {type: 'string'},
     scenes: {
-      type: 'array', minItems: 4, maxItems: 4,
+      type: 'array', minItems: stages.length, maxItems: stages.length,
       items: {
         type: 'object',
         properties: {
           id: {type: 'string', enum: stages},
           detail: {type: 'string'},
+          ...(visualSchema ? {visual: visualSchema} : {}),
           lines: {type: 'array', minItems: 2, maxItems: 2, items: {type: 'string'}},
         },
-        required: ['id', 'detail', 'lines'],
+        required: ['id', 'detail', 'lines', ...(visualSchema ? ['visual'] : [])],
       },
     },
   },
@@ -49,7 +50,7 @@ function shortLine(value, max) {
 export function validateStoryboard(story, stages = topics.butterfly.stages) {
   if (!shortLine(story?.title, 45) || !Array.isArray(story.scenes) ||
       story.scenes.length !== stages.length) {
-    throw new Error('Expected a title and four scenes.');
+    throw new Error(`Expected a title and ${stages.length} scenes.`);
   }
   story.scenes.forEach((scene, index) => {
     if (scene?.id !== stages[index] || !shortLine(scene.detail, 35) ||
@@ -77,7 +78,7 @@ async function post(url, headers, body, provider) {
   return response.json();
 }
 
-export async function plan({geminiKey, geminiModel}, {brief, stages, instructions = narrationInstructions}) {
+export async function plan({geminiKey, geminiModel}, {brief, stages, instructions = narrationInstructions, visualSchema, validate = validateStoryboard}) {
   let feedback = '';
   for (let attempt = 0; attempt < 2; attempt++) {
     const response = await post(
@@ -87,7 +88,7 @@ export async function plan({geminiKey, geminiModel}, {brief, stages, instruction
         contents: [{parts: [{text: brief + instructions + feedback}]}],
         generationConfig: {
           responseMimeType: 'application/json',
-          responseJsonSchema: schemaFor(stages),
+          responseJsonSchema: schemaFor(stages, visualSchema),
         },
       },
       'Gemini',
@@ -95,10 +96,11 @@ export async function plan({geminiKey, geminiModel}, {brief, stages, instruction
     const json = response.candidates?.[0]?.content?.parts
       ?.filter((part) => !part.thought).map((part) => part.text ?? '').join('');
     try {
-      return validateStoryboard(JSON.parse(json), stages);
+      return validate(JSON.parse(json), stages);
     } catch (error) {
-      if (attempt === 1) throw new Error('Gemini returned an invalid storyboard after one repair attempt.');
-      feedback = ` Correct the previous response. Validation error: ${error.message}`;
+      const reason = error instanceof SyntaxError ? 'The response was not valid JSON.' : error.message;
+      if (attempt === 1) throw new Error('Gemini returned an invalid storyboard after one repair attempt. ' + reason);
+      feedback = ` Correct the previous response. Validation error: ${reason}`;
     }
   }
 }

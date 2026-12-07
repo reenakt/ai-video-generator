@@ -1,7 +1,11 @@
 import {moonVisuals} from '/moon-preset.mjs';
+import {durations, visualFor} from '/scene-design.mjs';
 
 const root = document.querySelector('#studio');
-const state = {account: null, projects: [], project: null, step: 'idea', register: false, editing: false, notice: '', busy: false};
+if (/(?:^#|&)(?:access_token|error_code)=/u.test(globalThis.location?.hash ?? '')) {
+  history.replaceState(null, '', location.pathname + location.search);
+}
+const state = {account: null, projects: [], project: null, step: 'idea', register: false, editing: false, promptedScene: null, notice: '', busy: false};
 let saveTimer;
 let pendingSave = Promise.resolve();
 let polling = false;
@@ -24,7 +28,7 @@ async function api(path, method = 'GET', data) {
 function projectStatus(project) {
   if (inProgress(project)) return project.job.kind === 'render' ? 'Rendering' : 'Writing storyboard';
   if (project.job?.state === 'failed' &&
-      (project.job.kind === 'storyboard' || project.job.revision_id === project.revision?.id)) {
+      (project.job.kind !== 'render' || project.job.revision_id === project.revision?.id)) {
     return 'Needs attention';
   }
   if (project.preview && project.preview.revisionId === project.revision?.id) return 'Video ready';
@@ -44,7 +48,7 @@ function authView() {
       <p>Draft narration, review visual storyboards, and render vertical lessons in one workspace.</p></div>
     </section>
     <main class="auth-right"><section class="auth-form panel"><h1>${heading}</h1>
-    <p>${state.register ? 'Save your first project and pick up where you leave off.' : 'Pick up where you left off.'}</p>
+    <p role="status">${esc(state.authMessage || (state.register ? 'Save your first project and pick up where you leave off.' : 'Pick up where you left off.'))}</p>
     <form id="auth"><label>Email<input name="email" type="email" autocomplete="username" required></label>
     <label>Password<input name="password" type="password" minlength="8" maxlength="200"
     autocomplete="${state.register ? 'new-password' : 'current-password'}" required></label>
@@ -57,8 +61,11 @@ function authView() {
 
 function jobNotice(p) {
   if (!inProgress(p) && p.job?.state !== 'failed') return '';
+  const message = /ElevenLabs request failed .*quota_exceeded/u.test(p.job.error ?? '')
+    ? 'ElevenLabs has insufficient credits for this narration. Check your workspace balance and API key credit limit. Once credits are available, return to Storyboard and choose Retry render. Your storyboard is saved.'
+    : p.job.error;
   return `<section class="job-notice ${p.job.error ? 'job-error' : ''}" aria-live="polite">
-    <strong>${esc(p.job.stage)}</strong>${p.job.error ? `<p>${esc(p.job.error)}</p>` : ''}
+    <strong>${esc(p.job.stage)}</strong>${message ? `<p>${esc(message)}</p>` : ''}
   </section>`;
 }
 
@@ -70,9 +77,16 @@ function storyboard(p) {
   const visuals = moonVisuals(p.revision.title, p.revision.scenes);
   const actions = ready ? `<button class="primary" data-action="preview">Watch preview</button>`
     : `<button class="primary" data-action="approve" ${busy ? 'disabled' : ''}>${failed ? 'Retry render' : 'Approve and render'}</button>`;
-  const cards = p.revision.scenes.map((scene, i) => `<section id="scene-${i}" class="scene" tabindex="-1" aria-labelledby="scene-title-${i}">
-    ${visuals ? `<img class="scene-media" src="/assets/moon-${visuals[i].image}.jpg" alt="" width="540" height="336">`
-      : `<div class="scene-media scene-placeholder"><span>${esc(scene.detail)}</span></div>`}
+  const cards = p.revision.scenes.map((scene, i) => {
+    const visual = visualFor(scene);
+    const moon = visuals[i];
+    return `<section id="scene-${i}" class="scene" tabindex="-1" aria-labelledby="scene-title-${i}">
+    ${moon ? `<img class="scene-media" src="/assets/moon-${moon.image}.jpg" alt="" width="540" height="336">`
+      : `<div class="scene-media scene-placeholder" data-template="${visual.type}">
+        <span class="template-kind">${visual.type}</span>
+        <div class="template-labels">${visual.labels.map((label, index) =>
+          `<span>${esc(label)}${visual.values ? ` <b>${visual.values[index]}</b>` : ''}</span>`).join('')}</div>
+      </div>`}
     <div class="scene-content">
       <div class="scene-heading"><span class="scene-number">${String(i + 1).padStart(2, '0')}</span>
         <h3 id="scene-title-${i}">${esc(scene.detail)}</h3></div>
@@ -83,12 +97,22 @@ function storyboard(p) {
           : `<p>${esc(scene.lines.join(' '))}</p>`}</div>
       ${state.editing ? `<div class="scene-copy"><label for="detail-${i}">On-screen detail</label>
           <input id="detail-${i}" name="detail-${i}" required maxlength="35" value="${esc(scene.detail)}"></div>`
-        : visuals ? `<div class="scene-cue"><h4>Motion cue</h4><p>${esc(visuals[i].motion)}</p></div>` : ''}
-    </div></section>`).join('');
+        : `<div class="scene-cue"><h4>Motion cue</h4><p>${moon ? esc(moon.motion) :
+          'The first visual appears with the first line. The remaining visuals enter with the second line.'}</p></div>`}
+      ${!state.editing && !p.sample ? state.promptedScene === scene.id
+        ? `<form id="scene-prompt" data-scene-id="${scene.id}">
+            <label>Describe the scene change<textarea name="instruction" maxlength="1000" rows="3" required
+              placeholder="Make the comparison clearer and shorten the narration."></textarea></label>
+            <div class="row actions"><button class="primary">Apply scene edit</button>
+            <button type="button" data-action="cancel-prompt">Cancel</button></div></form>`
+        : `<button class="prompt-scene" data-action="open-prompt" data-scene-id="${scene.id}" ${busy ? 'disabled' : ''}>Revise scene with AI</button>`
+        : ''}
+    </div></section>`;
+  }).join('');
   const navigation = `<nav class="scene-navigation panel" aria-label="Jump to scene"><h3>Scenes</h3>
     ${p.revision.scenes.map((scene, index) => `<button type="button" data-scene="${index}">
       <span class="scene-number">${String(index + 1).padStart(2, '0')}</span><span>${esc(scene.detail)}</span></button>`).join('')}
-    <p class="small">30-second target</p>
+    <p class="small">${p.targetSeconds}-second target</p>
   </nav>`;
   const cardGrid = `<div class="storyboard-layout">${navigation}<div class="scene-grid">${cards}</div></div>`;
   if (state.editing) return `<form class="stack" id="revision"><div class="section-heading">
@@ -133,7 +157,8 @@ function preview(p, focused) {
       <h2>${outdated ? 'Earlier video' : p.preview ? 'Video ready' : 'Render failed'}</h2>
       ${p.preview ? download(p) : ''}
       ${canShare(p) ? '<button data-action="share">Continue to Share</button>' : ''}
-      ${p.revision && !p.sample ? `<button data-action="edit" ${inProgress(p) ? 'disabled' : ''}>Edit storyboard</button>` : ''}
+      ${p.revision && !p.sample ? `<button data-action="edit" ${inProgress(p) ? 'disabled' : ''}>Edit storyboard</button>
+        <button data-action="review" ${inProgress(p) ? 'disabled' : ''}>Revise a scene with AI</button>` : ''}
       ${failed ? '<button data-action="review">Return to storyboard</button>' : ''}
     </aside>` : ''}</section>`;
 }
@@ -149,6 +174,9 @@ function briefPanel(p) {
   return `<section class="panel"><h2>Video brief</h2>
     ${p.sample ? `<p>${esc(p.brief)}</p>` : `<textarea id="brief" aria-label="Video brief" maxlength="3000" rows="5"
       placeholder="Explain why leaves change color, for a beginner audience…">${esc(p.brief)}</textarea>`}
+    ${p.sample ? '<p class="small actions">30-second sample</p>' : `<label class="duration-control">Target duration
+      <select id="target-duration">${durations.map((duration) =>
+        `<option value="${duration}" ${duration === p.targetSeconds ? 'selected' : ''}>${duration} seconds</option>`).join('')}</select></label>`}
     <div class="row actions"><button class="primary" data-action="storyboard" ${inProgress(p) ? 'disabled' : ''}>
       ${p.revision ? 'Regenerate storyboard' : 'Generate storyboard'}</button>
     ${p.sample ? '' : '<button data-action="save">Save draft</button><span class="small" id="saved" role="status">Draft saved</span>'}</div>
@@ -243,6 +271,7 @@ async function openProject(id, step) {
   const project = await api('/projects/' + id);
   remember(project);
   state.editing = false;
+  state.promptedScene = null;
   const defaultStep = (project.preview && project.preview.revisionId === project.revision?.id) ||
     (inProgress(project) && project.job.kind === 'render') ? 'preview' : project.revision ? 'storyboard' : 'idea';
   setStep(hasStep(project, step) ? step : defaultStep);
@@ -261,25 +290,18 @@ function saveDraft() {
   const project = state.project;
   if (!field || !project) return pendingSave;
   const draft = field.value;
+  const targetSeconds = Number(root.querySelector('#target-duration').value);
   pendingSave = pendingSave.catch(() => {}).then(async () => {
-    if (state.project?.id !== project.id || state.project.brief === draft) return;
-    const next = await api('/projects/' + project.id, 'PATCH', {version: state.project.version, brief: draft});
-    if (state.project?.id !== next.id) return;
-    const revisionChanged = state.project.revision?.id !== next.revision?.id;
-    remember(next);
-    if (revisionChanged && field === document.activeElement) {
-      const cursor = field.selectionStart;
-      const currentValue = field.value;
-      draw();
-      const replacement = root.querySelector('#brief');
-      replacement.value = currentValue;
-      replacement.focus();
-      replacement.setSelectionRange(cursor, cursor);
-    } else if (revisionChanged) {
-      draw();
+    if (state.project?.id !== project.id) return;
+    if (state.project.brief !== draft || state.project.targetSeconds !== targetSeconds) {
+      const next = await api('/projects/' + project.id, 'PATCH', {version: state.project.version, brief: draft, targetSeconds});
+      if (state.project?.id !== next.id) return;
+      const revisionChanged = state.project.revision?.id !== next.revision?.id;
+      remember(next);
+      if (revisionChanged) drawWithDraft();
     }
     const label = root.querySelector('#saved');
-    if (label) label.textContent = 'Draft saved';
+    if (label) label.textContent = hasUnsavedDraft() ? 'Saving draft…' : 'Draft saved';
   }).catch((error) => {
     const label = root.querySelector('#saved');
     if (label) label.textContent = 'Draft not saved';
@@ -289,11 +311,42 @@ function saveDraft() {
   return pendingSave;
 }
 
+function hasUnsavedDraft() {
+  const brief = root.querySelector('#brief');
+  return Boolean(brief && (brief.value !== state.project.brief ||
+    Number(root.querySelector('#target-duration').value) !== state.project.targetSeconds));
+}
+
+function drawWithDraft() {
+  const brief = root.querySelector('#brief');
+  const duration = root.querySelector('#target-duration');
+  const active = document.activeElement;
+  const draft = brief?.value;
+  const target = duration?.value;
+  const selection = brief && [brief.selectionStart, brief.selectionEnd, brief.selectionDirection];
+  draw();
+  if (!brief || !duration) return;
+  const nextBrief = root.querySelector('#brief');
+  const nextDuration = root.querySelector('#target-duration');
+  nextBrief.value = draft;
+  nextDuration.value = target;
+  if (active === brief) {
+    nextBrief.focus();
+    nextBrief.setSelectionRange(...selection);
+  } else if (active === duration) {
+    nextDuration.focus();
+  }
+}
+
 root.addEventListener('input', (event) => {
   if (event.target.id !== 'brief') return;
   root.querySelector('#saved').textContent = 'Saving draft…';
   clearTimeout(saveTimer);
   saveTimer = setTimeout(() => void saveDraft().catch(() => {}), 450);
+});
+
+root.addEventListener('change', (event) => {
+  if (event.target.id === 'target-duration') void saveDraft().catch(() => {});
 });
 
 root.addEventListener('submit', async (event) => {
@@ -304,14 +357,31 @@ root.addEventListener('submit', async (event) => {
   setNotice('');
   try {
     if (event.target.id === 'auth') {
-      state.account = await api(state.register ? '/register' : '/login', 'POST', Object.fromEntries(data));
+      const result = await api(state.register ? '/register' : '/login', 'POST', Object.fromEntries(data));
+      if (result.confirmEmail) {
+        state.register = false;
+        state.authMessage = 'If registration is available for your email, check your inbox for a confirmation link, then sign in.';
+        draw();
+        return;
+      }
+      state.account = result;
+      state.authMessage = '';
       state.projects = await api('/projects');
       await restoreProject();
     }
+    if (event.target.id === 'scene-prompt') {
+      const p = state.project;
+      remember(await api(`/projects/${p.id}/scene-revision`, 'POST', {
+        version: p.version, revisionId: p.revision.id,
+        sceneId: event.target.dataset.sceneId, instruction: data.get('instruction').trim(),
+      }));
+      state.promptedScene = null;
+      draw();
+    }
     if (event.target.id === 'revision') {
       const p = state.project;
-      const scenes = p.revision.scenes.map(({id}, i) => ({
-        id, detail: data.get('detail-' + i).trim(),
+      const scenes = p.revision.scenes.map((scene, i) => ({
+        ...scene, detail: data.get('detail-' + i).trim(),
         lines: [data.get(`line-${i}-0`).trim(), data.get(`line-${i}-1`).trim()],
       }));
       remember(await api(`/projects/${p.id}/revision`, 'POST', {
@@ -341,6 +411,7 @@ root.addEventListener('click', async (event) => {
   try {
     if (action === 'switch') {
       state.register = !state.register;
+      state.authMessage = '';
       state.busy = false;
       return draw();
     }
@@ -367,11 +438,20 @@ root.addEventListener('click', async (event) => {
       const step = action === 'review' ? 'storyboard' : action;
       if (hasStep(state.project, step)) {
         state.editing = false;
+        state.promptedScene = null;
         setStep(step);
       }
     } else if (action === 'edit' && state.project.revision) {
       state.editing = true;
+      state.promptedScene = null;
       setStep('storyboard');
+    } else if (action === 'open-prompt') {
+      state.promptedScene = button.dataset.sceneId;
+      draw();
+      root.querySelector('#scene-prompt textarea')?.focus();
+      return;
+    } else if (action === 'cancel-prompt') {
+      state.promptedScene = null;
     } else if (action === 'cancel-edit') {
       state.editing = false;
     }
@@ -401,11 +481,11 @@ setInterval(async () => {
     return;
   }
   const p = state.project;
-  if (!p || polling || state.busy || !inProgress(p) || state.editing || document.activeElement?.id === 'brief') return;
+  if (!p || polling || state.busy || !inProgress(p) || state.editing || hasUnsavedDraft() || document.activeElement?.id === 'brief') return;
   polling = true;
   try {
     const updated = await api('/projects/' + p.id);
-    if (state.project === p && !state.busy && !state.editing && document.activeElement?.id !== 'brief' &&
+    if (state.project === p && !state.busy && !state.editing && !hasUnsavedDraft() && document.activeElement?.id !== 'brief' &&
       (updated.version !== p.version || JSON.stringify(updated.job) !== JSON.stringify(p.job))) {
       remember(updated);
       if (state.step === 'idea' && updated.job?.kind === 'storyboard' &&

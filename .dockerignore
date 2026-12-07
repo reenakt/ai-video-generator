@@ -1,0 +1,7 @@
+.git
+.env
+.env.*
+.studio
+node_modules
+out
+public/live

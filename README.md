@@ -65,3 +65,7 @@ With Node 24, run `npm ci` and `npm run studio`, then open <http://127.0.0.1:417
 The local studio targets 30-second portrait videos and uses scene cards as the visual template for new briefs. It saves accounts, drafts, revisions, and job state in ignored `.studio/` files and resumes unfinished jobs on restart. Run one server per data directory. The server binds to loopback. The hosted Next.js, managed sign-in, PostgreSQL, and Instagram pieces are described in the technical design docs.
 
 Set `STUDIO_CHROME` if the render needs a specific browser executable. On macOS the studio can use an installed Google Chrome. It uses the Remotion-bundled `ffprobe` when available, or the binary set in `STUDIO_FFPROBE`.
+
+## Hosted pilot
+
+See the [Supabase and Render pilot setup](docs/hosted-pilot.md) for the PostgreSQL migration, Render Blueprint, environment settings, and 90-second acceptance test.

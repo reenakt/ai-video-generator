@@ -5,10 +5,12 @@ import {existsSync} from 'node:fs';
 import {join} from 'node:path';
 import {fileURLToPath} from 'node:url';
 import {promisify} from 'node:util';
-import {plan, synthesize, validateStoryboard} from '../scripts/live-butterfly.mjs';
+import {synthesize} from '../scripts/live-butterfly.mjs';
+import {sceneIdsFor} from '../src/scene-design.mjs';
+import {fitDuration, planCreatorStory, validateCreatorStory} from './storyboard.mjs';
 
 const exec = promisify(execFile);
-export const sceneIds = ['creatorIntro', 'creatorExplain', 'creatorExample', 'creatorTakeaway'];
+const sceneIds = sceneIdsFor(30);
 const root = new URL('../', import.meta.url);
 const localChrome = '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome';
 const options = {cwd: root, timeout: 8 * 60_000, maxBuffer: 4 * 1024 * 1024};
@@ -23,26 +25,20 @@ export function config() {
   };
 }
 
-export async function createStory(brief, sample) {
+export async function createStory(brief, sample, seconds = 30) {
   if (sample) {
     const timing = JSON.parse(await readFile(new URL('../scripts/narration.json', import.meta.url)));
     const names = ['butterflyEgg', 'butterflyLarva', 'butterflyPupa', 'butterflyAdult'];
     const details = ['Egg on a leaf', 'Caterpillar hatches', 'Chrysalis forms', 'Butterfly emerges'];
-    return {title: 'Butterfly life cycle', scenes: sceneIds.map((id, i) => ({
+    return {title: 'Butterfly life cycle', targetSeconds: 30, scenes: sceneIds.map((id, i) => ({
       id, detail: details[i], lines: timing[names[i]].map(({caption}) => caption),
     }))};
   }
-  const settings = config();
-  if (!settings.geminiKey) throw new Error('Set GEMINI_API_KEY in .env.local, or try the sample project.');
-  return plan(settings, {
-    brief: 'Write a beginner-friendly educational video about this brief: ' + JSON.stringify(brief),
-    stages: sceneIds,
-    instructions: ' Use exactly four scenes in this order: introduction, explanation, example, takeaway. Target 30 seconds and 80–90 words. Write two short narration sentences per scene, at most 88 characters per sentence. Add a short, informative on-screen detail up to 35 characters. Spell out numbers for speech. Return scenes in the schema’s given order.',
-  });
+  return planCreatorStory(config(), brief, seconds);
 }
 
 export async function renderStory(job, story, dataDir, stage) {
-  validateStoryboard(story, sceneIds);
+  story = validateCreatorStory(story);
   await mkdir(dataDir, {recursive: true});
   const output = join(dataDir, job.id + '.mp4');
   const attempt = job.id + '-' + randomUUID();
@@ -61,25 +57,17 @@ export async function renderStory(job, story, dataDir, stage) {
     await mkdir(assets, {recursive: true});
     const tracks = {};
     for (const [index, scene] of story.scenes.entries()) {
-      stage(`Narrating scene ${index + 1} of ${story.scenes.length}`);
+      await stage(`Narrating scene ${index + 1} of ${story.scenes.length}`);
       tracks[scene.id] = await synthesize(scene, {...voice, elevenKey: process.env.ELEVENLABS_API_KEY},
         fileURLToPath(assets), topic);
     }
-    const frames = Object.values(tracks).reduce((sum, track) => sum + track.durationInFrames, 0);
-    if (frames < 26 * 30 || frames > 33 * 30) {
-      const adjustment = frames < 26 * 30 ? 'Add a little narration' : 'Shorten the narration';
-      throw new Error(`Narration is ${(frames / 30).toFixed(1)} seconds. ${adjustment} and approve the new revision.`);
-    }
-    if (frames < 30 * 30) {
-      const closingScene = story.scenes.at(-1);
-      tracks[closingScene.id].durationInFrames += 30 * 30 - frames;
-    }
+    const fitted = fitDuration(tracks, story.scenes, story.targetSeconds);
     const {title, scenes} = story;
-    await writeFile(propsFile, JSON.stringify({title, scenes, tracks}));
+    await writeFile(propsFile, JSON.stringify({title, scenes, tracks: fitted}));
     composition = 'CreatorVideo';
     extra.push('--props=' + propsFile);
   }
-  stage('Rendering video');
+  await stage('Rendering video');
   try {
     await exec('node', ['node_modules/@remotion/cli/remotion-cli.js', 'render', 'src/video.jsx',
       composition, pending, '--codec=h264', '--audio-codec=aac', '--concurrency=1',
@@ -89,7 +77,7 @@ export async function renderStory(job, story, dataDir, stage) {
     console.error(error.stderr || error.message);
     throw new Error('Video rendering failed. Check the studio server log and retry.');
   }
-  stage('Validating video');
+  await stage('Validating video');
   const platform = {darwin: 'darwin', linux: 'linux', win32: 'win32'}[process.platform];
   const bundled = new URL(`../node_modules/@remotion/compositor-${platform}-${process.arch}/`, import.meta.url);
   const probeName = process.platform === 'win32' ? 'ffprobe.exe' : 'ffprobe';
@@ -101,7 +89,7 @@ export async function renderStory(job, story, dataDir, stage) {
   const video = streams.find((stream) => stream.codec_type === 'video');
   const duration = Number(video?.duration);
   if (video?.width !== 1080 || video.height !== 1920 || video.codec_name !== 'h264' ||
-      video.avg_frame_rate !== '30/1' || !Number.isFinite(duration) || duration < 30 || duration > 33 ||
+      video.avg_frame_rate !== '30/1' || !Number.isFinite(duration) || duration < 30 || duration > 90 ||
       !streams.some((stream) => stream.codec_name === 'aac')) {
     throw new Error('The rendered file did not pass the portrait video checks.');
   }

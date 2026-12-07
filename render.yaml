@@ -1,0 +1,53 @@
+envVarGroups:
+  - name: explainer-pilot-shared
+    envVars:
+      - key: STUDIO_MODE
+        value: hosted
+      - key: STUDIO_VIDEO_BUCKET
+        value: studio-videos
+services:
+  - type: web
+    name: explainer-pilot-web
+    runtime: docker
+    branch: dev
+    autoDeployTrigger: 'off'
+    plan: 0.5c-512mb
+    healthCheckPath: /health
+    envVars:
+      - fromGroup: explainer-pilot-shared
+      - key: STUDIO_DATABASE_URL
+        sync: false
+      - key: SUPABASE_URL
+        sync: false
+      - key: SUPABASE_SECRET_KEY
+        sync: false
+      - key: ELEVENLABS_VOICE_ID
+        sync: false
+      - key: STUDIO_ROLE
+        value: web
+      - key: SUPABASE_PUBLISHABLE_KEY
+        sync: false
+      - key: STUDIO_PILOT_EMAILS
+        sync: false
+  - type: worker
+    name: explainer-pilot-worker
+    runtime: docker
+    branch: dev
+    autoDeployTrigger: 'off'
+    plan: 2c-4g
+    envVars:
+      - fromGroup: explainer-pilot-shared
+      - key: STUDIO_DATABASE_URL
+        sync: false
+      - key: SUPABASE_URL
+        sync: false
+      - key: SUPABASE_SECRET_KEY
+        sync: false
+      - key: ELEVENLABS_VOICE_ID
+        sync: false
+      - key: STUDIO_ROLE
+        value: worker
+      - key: GEMINI_API_KEY
+        sync: false
+      - key: ELEVENLABS_API_KEY
+        sync: false

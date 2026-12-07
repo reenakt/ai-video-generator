@@ -221,3 +221,17 @@ textarea { resize: vertical; }
   .scene-grid { grid-template-columns: minmax(0, 1fr); }
 }
 .scene-number { flex: none; white-space: nowrap; }
+
+.duration-control { width: max-content; margin-top: 12px; }
+.duration-control select {
+  display: block; margin-top: 5px; padding: 8px 11px;
+  font: inherit; color: var(--ink); background: var(--surface);
+  border: 1px solid var(--border); border-radius: 8px;
+}
+.template-kind { font-size: 12px; text-transform: uppercase; color: var(--muted); }
+.template-labels { display: flex; flex-wrap: wrap; justify-content: center; gap: 6px; }
+.template-labels span {
+  border: 1px solid #52718d; background: #233958; border-radius: 7px;
+  padding: 5px 9px; font-size: 15px;
+}
+.prompt-scene { justify-self: start; }

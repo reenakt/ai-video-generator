@@ -6,7 +6,8 @@ const moonScenes = [
 ];
 
 export function moonVisuals(title, scenes) {
-  if (!/\bmoon\b/i.test(title) || scenes.length !== moonScenes.length ||
-      !moonScenes.every(({match}, index) => match.test(scenes[index]?.detail ?? ''))) return null;
-  return moonScenes;
+  const legacy = /\bmoon\b/i.test(title) && scenes.length === moonScenes.length &&
+    moonScenes.every(({match}, index) => match.test(scenes[index]?.detail ?? ''));
+  return scenes.map((scene, index) =>
+    !scene.visual && (scene.moonPreset === true || legacy) ? moonScenes[index] : undefined);
 }
