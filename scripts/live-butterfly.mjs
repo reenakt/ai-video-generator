@@ -136,7 +136,7 @@ export function alignScene(scene, response, sampleCount) {
   return {durationInFrames, beats};
 }
 
-function asWav(pcm) {
+export function asWav(pcm) {
   const header = Buffer.alloc(44);
   header.write('RIFF');
   header.writeUInt32LE(pcm.length + 36, 4);

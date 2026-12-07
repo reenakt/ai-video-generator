@@ -6,6 +6,7 @@ import {join} from 'node:path';
 import {fileURLToPath} from 'node:url';
 import {promisify} from 'node:util';
 import {synthesize} from '../scripts/live-butterfly.mjs';
+import {synthesizeOffline} from './offline-narration.mjs';
 import {sceneIdsFor} from '../src/scene-design.mjs';
 import {fitDuration, planCreatorStory, validateCreatorStory} from './storyboard.mjs';
 
@@ -48,18 +49,23 @@ export async function renderStory(job, story, dataDir, stage) {
   let composition = 'Butterfly';
   const extra = [];
   if (!job.sample) {
-    const voice = JSON.parse(job.recipe);
-    if (!process.env.ELEVENLABS_API_KEY || !voice.voice) {
-      throw new Error('Set ELEVENLABS_API_KEY and ELEVENLABS_VOICE_ID in .env.local.');
-    }
     const topic = 'creator/' + job.project_id;
     const assets = new URL('../public/live/' + topic, import.meta.url);
     await mkdir(assets, {recursive: true});
-    const tracks = {};
-    for (const [index, scene] of story.scenes.entries()) {
-      await stage(`Narrating scene ${index + 1} of ${story.scenes.length}`);
-      tracks[scene.id] = await synthesize(scene, {...voice, elevenKey: process.env.ELEVENLABS_API_KEY},
-        fileURLToPath(assets), topic);
+    let tracks;
+    if (job.project_id === process.env.STUDIO_OFFLINE_PROJECT_ID) {
+      tracks = await synthesizeOffline(story, fileURLToPath(assets), topic, stage);
+    } else {
+      const voice = JSON.parse(job.recipe);
+      if (!process.env.ELEVENLABS_API_KEY || !voice.voice) {
+        throw new Error('Set ELEVENLABS_API_KEY and ELEVENLABS_VOICE_ID in .env.local.');
+      }
+      tracks = {};
+      for (const [index, scene] of story.scenes.entries()) {
+        await stage(`Narrating scene ${index + 1} of ${story.scenes.length}`);
+        tracks[scene.id] = await synthesize(scene, {...voice, elevenKey: process.env.ELEVENLABS_API_KEY},
+          fileURLToPath(assets), topic);
+      }
     }
     const fitted = fitDuration(tracks, story.scenes, story.targetSeconds);
     const {title, scenes} = story;
