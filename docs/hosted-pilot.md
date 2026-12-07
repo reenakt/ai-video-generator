@@ -34,3 +34,15 @@ Use Render environment settings for credentials. Keep them out of Git and chat. 
 4. Restart the worker during a test job and check that the lease expires and the next worker can claim it without attaching two results.
 
 This first hosted slice uses an opaque studio session with a lifetime capped at one hour. Email confirmation, hosted registration and password sign-in are supported. Self-service password reset, shared scene-audio caching across worker instances, and hosted acceptance are tracked separately.
+
+## Free Render pilot
+
+Set **Blueprint Path** to `render-free.yaml` on `dev`. It deploys one Free web service. Enter the web and shared variables listed above and use the assigned HTTPS URL for Supabase Auth.
+
+For the 90-second test, run the existing worker on your Mac. In the ignored `.env.local` file, keep the existing Gemini and ElevenLabs settings and add `STUDIO_DATABASE_URL`, `SUPABASE_URL`, `SUPABASE_SECRET_KEY`, and `STUDIO_VIDEO_BUCKET=studio-videos`. Use the same values as the hosted web service. Start the worker from the repository with Node 24 and the installed Remotion dependencies:
+
+```sh
+STUDIO_MODE=hosted STUDIO_ROLE=worker npm run studio
+```
+
+Keep the worker running while you generate the storyboard and render from the hosted site. The worker claims jobs from Supabase PostgreSQL and uploads the video to the private bucket. The Mac must remain online during generation. Live narration still depends on the available ElevenLabs quota.
