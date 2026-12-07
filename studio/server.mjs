@@ -18,8 +18,9 @@ const renders = join(dataDir, 'renders');
 mkdirSync(renders, {recursive: true, mode: 0o700});
 const hosted = process.env.STUDIO_MODE === 'hosted';
 const role = process.env.STUDIO_ROLE ?? 'web';
+const projectScope = process.env.STUDIO_WORKER_PROJECT_ID;
 const settings = hosted ? hostedSettings(role) : null;
-const {get, run, all, transaction, postgres} = hosted
+const {get, run, all, transaction, postgres, close} = hosted
   ? postgresDatabase(settings)
   : sqliteDatabase(join(dataDir, 'studio.sqlite'));
 const lockRow = postgres ? ' FOR UPDATE' : '';
@@ -173,11 +174,13 @@ async function claimJob() {
   });
   return transaction(async () => {
     const time = Date.now();
+    const scopeClause = projectScope ? ' AND project_id=?' : '';
+    const args = projectScope ? [time, projectScope] : [time];
     await run(`UPDATE jobs SET state='failed',stage='Needs attention',error='Worker stopped repeatedly. Retry this job.'
-      WHERE state='running' AND lease_until<=? AND attempts>=3`, time);
-    const job = await get(`SELECT * FROM jobs WHERE state='queued' OR
-      (state='running' AND lease_until<=? AND attempts<3)
-      ORDER BY queue_order LIMIT 1 FOR UPDATE SKIP LOCKED`, time);
+      WHERE state='running' AND lease_until<=? AND attempts>=3${scopeClause}`, ...args);
+    const job = await get(`SELECT * FROM jobs WHERE (state='queued' OR
+      (state='running' AND lease_until<=? AND attempts<3))${scopeClause}
+      ORDER BY queue_order LIMIT 1 FOR UPDATE SKIP LOCKED`, ...args);
     if (!job) return null;
     const lease = randomUUID();
     await run(`UPDATE jobs SET state='running',stage='Starting',lease_id=?,lease_until=?,attempts=attempts+1
@@ -451,9 +454,18 @@ export const server = createServer(async (req, res) => {
 
 if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
   if (hosted && role === 'worker') {
-    await get('SELECT 1 FROM jobs LIMIT 1');
-    setInterval(() => void work().catch(() => console.error('Worker database operation failed.')), 2000);
-    void work().catch(() => console.error('Worker database operation failed.'));
+    if (process.env.STUDIO_WORKER_ONCE === '1') {
+      try {
+        await work();
+        console.log('Studio worker finished processing available jobs.');
+      } finally {
+        await close();
+      }
+    } else {
+      await get('SELECT 1 FROM jobs LIMIT 1');
+      setInterval(() => void work().catch(() => console.error('Worker database operation failed.')), 2000);
+      void work().catch(() => console.error('Worker database operation failed.'));
+    }
   } else {
     if (hosted) await get('SELECT 1 FROM jobs LIMIT 1');
     server.listen(port, host, async () => {

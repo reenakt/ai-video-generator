@@ -64,6 +64,7 @@ export function postgresDatabase({databaseUrl}) {
   }
   return {
     postgres: true,
+    close: () => pool.end(),
     get: async (sql, ...args) => (await query(sql, args)).rows[0],
     all: async (sql, ...args) => (await query(sql, args)).rows,
     run: async (sql, ...args) => ({changes: (await query(sql, args)).rowCount}),

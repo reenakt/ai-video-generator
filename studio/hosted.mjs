@@ -9,8 +9,10 @@ const clientOptions = {auth: {autoRefreshToken: false, persistSession: false, de
 export function hostedSettings(role) {
   if (!['web', 'worker'].includes(role)) throw new Error('STUDIO_ROLE must be web or worker.');
   const common = ['STUDIO_DATABASE_URL', 'SUPABASE_URL', 'SUPABASE_SECRET_KEY', 'STUDIO_VIDEO_BUCKET'];
+  const offlineOnly = process.env.STUDIO_WORKER_PROJECT_ID &&
+    process.env.STUDIO_WORKER_PROJECT_ID === process.env.STUDIO_OFFLINE_PROJECT_ID;
   const extra = role === 'web' ? [ 'SUPABASE_PUBLISHABLE_KEY', 'STUDIO_PILOT_EMAILS', 'ELEVENLABS_VOICE_ID'] :
-    ['GEMINI_API_KEY', 'ELEVENLABS_API_KEY', 'ELEVENLABS_VOICE_ID'];
+    offlineOnly ? [] : ['GEMINI_API_KEY', 'ELEVENLABS_API_KEY', 'ELEVENLABS_VOICE_ID'];
   const missing = [...common, ...extra].filter((name) => !process.env[name]?.trim());
   if (missing.length) throw new Error('Missing hosted settings: ' + missing.join(', '));
   const webUrl = process.env.STUDIO_ORIGIN || process.env.RENDER_EXTERNAL_URL;

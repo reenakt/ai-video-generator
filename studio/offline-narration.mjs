@@ -11,6 +11,17 @@ const exec = promisify(execFile);
 const samplesPerFrame = 800; // 24 kHz at 30 fps
 const pauseFrames = 4;
 const voice = 'Samantha';
+const speechScript = fileURLToPath(new URL('../scripts/speak.cjs', import.meta.url));
+
+async function convertSpeech(input, output, tempo) {
+  const bundled = fileURLToPath(new URL(`../node_modules/@remotion/compositor-${process.platform}-${process.arch}/`, import.meta.url));
+  const ffmpeg = process.env.STUDIO_FFMPEG ?? (process.platform === 'darwin' ? join(bundled, 'ffmpeg') : 'ffmpeg');
+  await exec(ffmpeg, ['-y', '-v', 'error', '-i', input, '-af', `atempo=${tempo.toFixed(5)}`,
+    '-ar', '24000', '-ac', '1', '-c:a', 'pcm_s16le', output], {
+    cwd: ffmpeg.startsWith(bundled) ? bundled : undefined, timeout: 20_000,
+  });
+  return readSpeech(await readFile(output));
+}
 
 function readSpeech(wav) {
   if (wav.toString('ascii', 0, 4) !== 'RIFF' || wav.toString('ascii', 8, 12) !== 'WAVE') {
@@ -40,6 +51,14 @@ function readSpeech(wav) {
 }
 
 async function speakLine(caption, work, index, line) {
+  if (process.platform !== 'darwin' || process.env.STUDIO_OFFLINE_VOICE === 'mespeak') {
+    const {stdout} = await exec(process.execPath, [speechScript, caption, '165'], {
+      encoding: 'buffer', timeout: 30_000,
+    });
+    const input = join(work, 'speech-input.wav');
+    await writeFile(input, stdout);
+    return convertSpeech(input, join(work, 'speech-normalized.wav'), 1);
+  }
   const textFile = join(work, 'caption.txt');
   await writeFile(textFile, caption);
   for (let attempt = 0; attempt < 3; attempt++) {
@@ -59,17 +78,12 @@ async function speakLine(caption, work, index, line) {
 
 async function changeTempo(pcm, tempo, work) {
   if (Math.abs(tempo - 1) < 0.005) return pcm;
-  const bundled = fileURLToPath(new URL(`../node_modules/@remotion/compositor-darwin-${process.arch}/`, import.meta.url));
   const input = join(work, 'tempo-input.wav');
   await writeFile(input, asWav(pcm));
-  const output = join(work, 'tempo-output.wav');
-  await exec(join(bundled, 'ffmpeg'), ['-y', '-v', 'error', '-i', input, '-af',
-    `atempo=${tempo.toFixed(5)}`, '-c:a', 'pcm_s16le', output], {cwd: bundled, timeout: 20_000});
-  return readSpeech(await readFile(output));
+  return convertSpeech(input, join(work, 'tempo-output.wav'), tempo);
 }
 
 export async function synthesizeOffline(story, assets, topic, stage) {
-  if (process.platform !== 'darwin') throw new Error('Offline narration requires the Mac worker.');
   const work = await mkdtemp(join(tmpdir(), 'studio-voice-'));
   const spoken = [];
   try {
