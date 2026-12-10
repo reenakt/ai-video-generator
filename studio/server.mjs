@@ -10,6 +10,7 @@ import {promisify} from 'node:util';
 import {config, createStory, renderStory} from './pipeline.mjs';
 import {durations} from '../src/scene-design.mjs';
 import {reviseCreatorScene, validateCreatorStory} from './storyboard.mjs';
+import {instagramHandle, instagramPublications} from './instagram-publication.mjs';
 
 const hashPassword = promisify(scrypt);
 const root = fileURLToPath(new URL('../', import.meta.url));
@@ -24,6 +25,11 @@ const {get, run, all, transaction, postgres, close} = hosted
   ? postgresDatabase(settings)
   : sqliteDatabase(join(dataDir, 'studio.sqlite'));
 const lockRow = postgres ? ' FOR UPDATE' : '';
+const instagramEmail = process.env.STUDIO_INSTAGRAM_PUBLISHER_EMAIL?.trim().toLowerCase();
+const instagramToken = process.env.INSTAGRAM_ACCESS_TOKEN?.trim();
+const instagram = hosted && role === 'web' && instagramToken && settings.allowed.has(instagramEmail)
+  ? instagramPublications({accessToken: instagramToken, videos: settings.videos, get, run}) : null;
+const canPublish = (account) => Boolean(instagram && account.email === instagramEmail);
 
 const now = () => new Date().toISOString();
 const sha256 = (token) => createHash('sha256').update(token).digest('hex');
@@ -97,12 +103,15 @@ async function authenticate(req, res, mode) {
   await run('DELETE FROM sessions WHERE expires<=?', Date.now());
   await run('INSERT INTO sessions VALUES (?,?,?)', sha256(token), account.id, Date.now() + maxAge * 1000);
   res.setHeader('Set-Cookie', cookie(token, maxAge));
-  send(res, mode === 'register' ? 201 : 200, {email: account.email});
+  send(res, mode === 'register' ? 201 : 200, accountView(account));
 }
 
 const queueOrder = postgres ? 'queue_order' : 'rowid';
+const accountView = (account) => ({
+  email: account.email, ...(canPublish(account) && {instagramHandle}),
+});
 
-async function projectView(project) {
+async function projectView(project, account) {
   const revision = project.revision_id && await get('SELECT * FROM revisions WHERE id=?', project.revision_id);
   const job = await get(`SELECT id,kind,state,stage,error,revision_id FROM jobs WHERE project_id=? ORDER BY ${queueOrder} DESC LIMIT 1`, project.id);
   const ready = project.ready_job_id && await get('SELECT id,revision_id FROM jobs WHERE id=?', project.ready_job_id);
@@ -111,7 +120,9 @@ async function projectView(project) {
     updatedAt: project.updated_at, sample: Boolean(project.sample), targetSeconds: project.target_seconds,
     revision: revision ? {id: revision.id, ...JSON.parse(revision.storyboard)} : null,
     job: job ?? null,
-    preview: ready ? {revisionId: ready.revision_id, url: `/api/projects/${project.id}/video/${ready.id}`} : null,
+    preview: ready ? {jobId: ready.id, revisionId: ready.revision_id, url: `/api/projects/${project.id}/video/${ready.id}`} : null,
+    ...(account && canPublish(account) && ready?.revision_id === revision?.id && ready &&
+      {instagram: {jobId: ready.id, ...await instagram.status(ready.id)}}),
   };
 }
 
@@ -360,7 +371,7 @@ export const server = createServer(async (req, res) => {
       res.setHeader('Set-Cookie', cookie('', 0));
       return send(res, 200, {});
     }
-    if (method === 'GET' && pathname === '/api/me') return send(res, 200, {email: account.email});
+    if (method === 'GET' && pathname === '/api/me') return send(res, 200, accountView(account));
     if (pathname === '/api/projects') {
       if (method === 'GET') {
         const projects = await all('SELECT * FROM projects WHERE owner_id=? ORDER BY updated_at DESC', account.id);
@@ -380,7 +391,17 @@ export const server = createServer(async (req, res) => {
     const project = match && await get('SELECT * FROM projects WHERE id=? AND owner_id=?', match[1], account.id);
     if (!project) throw problem(404, 'Project not found.');
     const action = match[2];
-    if (method === 'GET' && !action) return send(res, 200, await projectView(project));
+    if (method === 'GET' && !action) return send(res, 200, await projectView(project, account));
+    if (method === 'POST' && action === 'instagram') {
+      if (!canPublish(account)) throw problem(404, 'Instagram publishing is unavailable.');
+      const video = await get(`SELECT j.id,j.artifact,p.title FROM projects p JOIN jobs j
+        ON j.id=p.ready_job_id AND j.project_id=p.id AND j.revision_id=p.revision_id
+        WHERE p.id=? AND p.owner_id=? AND j.kind='render' AND j.state='succeeded'`, project.id, account.id);
+      if (!video?.artifact) throw problem(409, 'Render the current storyboard before publishing.');
+      const data = await body(req);
+      if (data.jobId !== video.id) throw problem(409, 'The preview changed. Reopen it before publishing.');
+      return send(res, 200, {jobId: video.id, ...await instagram.publish(video)});
+    }
     if (['GET', 'HEAD'].includes(method) && action?.startsWith('video/')) {
       const ready = await get(`${postgres ? 'SELECT id,artifact' : 'SELECT id'} FROM jobs WHERE id=? AND project_id=? AND kind='render' AND state='succeeded'`, action.slice(6), project.id);
       if (!ready) throw problem(404, 'Video not found.');

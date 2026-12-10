@@ -29,3 +29,7 @@ services:
         sync: false
       - key: STUDIO_PILOT_EMAILS
         sync: false
+      - key: INSTAGRAM_ACCESS_TOKEN
+        sync: false
+      - key: STUDIO_INSTAGRAM_PUBLISHER_EMAIL
+        sync: false

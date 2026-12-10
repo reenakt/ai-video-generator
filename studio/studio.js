@@ -133,6 +133,21 @@ function download(p) {
   return `<a class="button primary" href="${esc(p.preview.url)}" download="explainer.mp4">Download MP4</a>`;
 }
 
+function instagramAction(p) {
+  const handle = state.account.instagramHandle;
+  if (!handle || !canShare(p)) return '';
+  const entry = p.instagram?.jobId === p.preview.jobId ? p.instagram : null;
+  if (entry?.state === 'published') return entry.permalink
+    ? `<a class="button" href="${esc(entry.permalink)}" target="_blank" rel="noopener">View Reel on Instagram</a>`
+    : '<p class="small" role="status">Published to Instagram.</p>';
+  if (['preparing', 'publishing'].includes(entry?.state)) {
+    return '<p class="small" role="status">Instagram submission pending. Refresh to check its status.</p>';
+  }
+  return `<button data-action="instagram">${entry?.state === 'processing'
+    ? 'Continue Instagram publish' : 'Publish to Instagram'}</button>
+    <p class="small" role="status">@${esc(handle)} · ${entry?.state === 'processing' ? 'Video processing' : 'Public Reel'}</p>`;
+}
+
 function preview(p, focused) {
   const outdated = p.preview && p.preview.revisionId !== p.revision?.id;
   const rendering = inProgress(p) && p.job.kind === 'render';
@@ -156,6 +171,7 @@ function preview(p, focused) {
     ${p.preview || failed ? `<aside class="panel preview-tools" aria-label="Video actions">
       <h2>${outdated ? 'Earlier video' : p.preview ? 'Video ready' : 'Render failed'}</h2>
       ${p.preview ? download(p) : ''}
+      ${instagramAction(p)}
       ${canShare(p) ? '<button data-action="share">Continue to Share</button>' : ''}
       ${p.revision && !p.sample ? `<button data-action="edit" ${inProgress(p) ? 'disabled' : ''}>Edit storyboard</button>
         <button data-action="review" ${inProgress(p) ? 'disabled' : ''}>Revise a scene with AI</button>` : ''}
@@ -430,6 +446,27 @@ root.addEventListener('click', async (event) => {
     } else if (action === 'new' || action === 'sample') {
       const result = await api('/projects', 'POST', {sample: action === 'sample'});
       await openProject(result.id);
+    } else if (action === 'instagram') {
+      const p = state.project;
+      const path = `/projects/${p.id}`;
+      button.disabled = true;
+      setNotice('Sending your video to Instagram…');
+      try {
+        for (let check = 0; check < 10; check++) {
+          const result = await api(path + '/instagram', 'POST', {jobId: p.preview.jobId});
+          remember({...state.project, instagram: result});
+          if (result.state !== 'processing') break;
+          setNotice('Instagram is processing your video…');
+          if (check < 9) await new Promise(resolve => setTimeout(resolve, 5000));
+        }
+        setNotice('');
+      } catch (error) {
+        const updated = await api(path).catch(() => null);
+        if (updated) remember(updated);
+        state.busy = false;
+        draw();
+        throw error;
+      }
     } else if (action === 'storyboard' || action === 'approve') {
       const p = state.project;
       remember(await api(`/projects/${p.id}/${action}`, 'POST', {version: p.version, revisionId: p.revision?.id}));

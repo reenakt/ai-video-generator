@@ -1,0 +1,81 @@
+import {instagramPublishing} from './instagram.mjs';
+
+export const instagramHandle = 'reenakthakur2026';
+const problem = (status, message) => Object.assign(new Error(message), {status});
+
+export function instagramPublications({accessToken, videos, get, run, fetcher}) {
+  const client = instagramPublishing({accessToken, fetcher});
+  const read = (jobId) => get('SELECT * FROM instagram_publications WHERE job_id=?', jobId);
+
+  async function view(row) {
+    if (row?.state !== 'published') return {state: row?.state ?? 'ready'};
+    if (row.permalink) return {state: 'published', permalink: row.permalink};
+    try {
+      const permalink = await client.permalink(row.media_id);
+      await run('UPDATE instagram_publications SET permalink=? WHERE job_id=?', permalink, row.job_id);
+      return {state: 'published', permalink};
+    } catch {
+      return {state: 'published'};
+    }
+  }
+
+  async function advance(video, account) {
+    const row = await read(video.id);
+    if (!row) {
+      const {data, error} = await videos.createSignedUrl(video.artifact, 900);
+      if (error || !data?.signedUrl) throw problem(502, 'Could not share the video with Instagram.');
+      const claim = await run(
+        "INSERT INTO instagram_publications (job_id,state) VALUES (?,'preparing') ON CONFLICT DO NOTHING", video.id);
+      if (!claim.changes) return view(await read(video.id));
+      let container;
+      try {
+        container = await client.createReel(account.id, {videoUrl: data.signedUrl, caption: video.title});
+      } catch (error) {
+        if (error.rejected) await run("DELETE FROM instagram_publications WHERE job_id=? AND state='preparing'", video.id);
+        throw error;
+      }
+      await run("UPDATE instagram_publications SET state='processing',container_id=? WHERE job_id=?", container, video.id);
+      return {state: 'processing'};
+    }
+    if (row.state !== 'processing') return view(row);
+    const status = await client.containerStatus(row.container_id);
+    if (['ERROR', 'EXPIRED'].includes(status)) {
+      await run("DELETE FROM instagram_publications WHERE job_id=? AND state='processing' AND container_id=?", video.id, row.container_id);
+      throw problem(422, 'Instagram could not process the video. You can retry from the preview.');
+    }
+    if (status !== 'FINISHED') return {state: 'processing'};
+    const claim = await run(
+      "UPDATE instagram_publications SET state='publishing' WHERE job_id=? AND state='processing' AND container_id=?",
+      video.id, row.container_id);
+    if (!claim.changes) return view(await read(video.id));
+    let mediaId;
+    try {
+      mediaId = await client.publishReel(account.id, row.container_id);
+    } catch (error) {
+      if (error.rejected) await run("UPDATE instagram_publications SET state='processing' WHERE job_id=? AND state='publishing'", video.id);
+      throw error;
+    }
+    await run("UPDATE instagram_publications SET state='published',media_id=? WHERE job_id=?", mediaId, video.id);
+    return view({state: 'published', job_id: video.id, media_id: mediaId});
+  }
+
+  return {
+    async status(jobId) {
+      return view(await read(jobId));
+    },
+    async publish(video) {
+      try {
+        const row = await read(video.id);
+        if (row && row.state !== 'processing') return view(row);
+        const account = await client.account(instagramHandle);
+        if (!(await client.publishingAllowance(account.id)).available) {
+          throw problem(429, 'This Instagram account has reached its publishing limit.');
+        }
+        return await advance(video, account);
+      } catch (error) {
+        if (error.status) throw error;
+        throw problem(502, 'Could not complete the Instagram request. Check the publish status before retrying.');
+      }
+    },
+  };
+}

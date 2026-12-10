@@ -35,6 +35,14 @@ Use Render environment settings for credentials. Keep them out of Git and chat. 
 
 This first hosted slice uses an opaque studio session with a lifetime capped at one hour. Email confirmation, hosted registration and password sign-in are supported. Self-service password reset, shared scene-audio caching across worker instances, and hosted acceptance are tracked separately.
 
+## Instagram publishing
+
+1. Apply [002_instagram.sql](../studio/migrations/002_instagram.sql) in Supabase. It records publish progress and links the original butterfly test where its exact render is present.
+2. In the Render web service environment, set `STUDIO_INSTAGRAM_PUBLISHER_EMAIL` to the pilot studio login email authorized to post and `INSTAGRAM_ACCESS_TOKEN` to the Meta Unified Login token for @reenakthakur2026. Add the token directly in Render's environment settings. Deploy the latest `dev` commit.
+3. Sign in as that studio user and open the current rendered preview. **Publish to Instagram** uploads the MP4 as a public Reel to @reenakthakur2026, using the video title as its caption. **Continue Instagram publish** resumes checking a video that is still processing. A successful publish displays the Reel link.
+
+If a submission stays pending after a network failure or restart, check the Creator profile and Meta before clearing its database record. The studio retains the record when Meta might already have received the publish request.
+
 ## Free Render pilot
 
 Set **Blueprint Path** to `render-free.yaml` on `dev`. It deploys one Free web service. Enter the web and shared variables listed above and use the assigned HTTPS URL for Supabase Auth.
