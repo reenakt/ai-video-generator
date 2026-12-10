@@ -33,9 +33,10 @@ export function instagramPublishing({accessToken, version = 'v27.0', fetcher = f
   }
 
   return {
-    async account(username) {
+    async account(username, expectedId) {
       const {data} = await request('me/assigned_instagram_accounts', {fields: 'id,username'});
-      const account = data?.find(entry => entry.username?.toLowerCase() === username.toLowerCase());
+      const account = data?.find(entry => expectedId
+        ? entry.id === expectedId : entry.username?.toLowerCase() === username.toLowerCase());
       if (!account) throw new Error('The token does not list the requested Instagram account.');
       return {id: id(account.id), username: account.username};
     },

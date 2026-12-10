@@ -68,15 +68,16 @@ test('the preview resumes processing and concurrent requests submit one Reel', a
     fetcher: async (url) => {
       switch (url.pathname) {
         case '/v27.0/me/assigned_instagram_accounts':
-          return Response.json({data: [{id: '111', username: 'reenakthakur2026'}]});
-        case '/v27.0/111/content_publishing_limit':
+          return Response.json({data: [{id: '111', username: 'learncreatestudio'},
+            {id: '17841421996551104', username: 'renamed-again'}]});
+        case '/v27.0/17841421996551104/content_publishing_limit':
           return Response.json({data: [{quota_usage: 0, config: {quota_total: 100}}]});
-        case '/v27.0/111/media':
+        case '/v27.0/17841421996551104/media':
           containers++;
           return Response.json({id: '222'});
         case '/v27.0/222':
           return Response.json({status_code: ready ? 'FINISHED' : 'IN_PROGRESS'});
-        case '/v27.0/111/media_publish':
+        case '/v27.0/17841421996551104/media_publish':
           posts++;
           return Response.json({id: '333'});
         case '/v27.0/333':

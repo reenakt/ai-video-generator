@@ -1,6 +1,7 @@
 import {instagramPublishing} from './instagram.mjs';
 
-export const instagramHandle = 'reenakthakur2026';
+export const instagramHandle = 'learncreatestudio';
+const instagramAccountId = '17841421996551104';
 const problem = (status, message) => Object.assign(new Error(message), {status});
 
 export function instagramPublications({accessToken, videos, get, run, fetcher}) {
@@ -67,7 +68,7 @@ export function instagramPublications({accessToken, videos, get, run, fetcher}) 
       try {
         const row = await read(video.id);
         if (row && row.state !== 'processing') return view(row);
-        const account = await client.account(instagramHandle);
+        const account = await client.account(instagramHandle, instagramAccountId);
         if (!(await client.publishingAllowance(account.id)).available) {
           throw problem(429, 'This Instagram account has reached its publishing limit.');
         }
