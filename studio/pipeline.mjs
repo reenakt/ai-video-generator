@@ -7,6 +7,7 @@ import {fileURLToPath} from 'node:url';
 import {promisify} from 'node:util';
 import {synthesize} from '../scripts/live-butterfly.mjs';
 import {synthesizeOffline} from './offline-narration.mjs';
+import {neuralNarrator} from './neural-narration.mjs';
 import {sceneIdsFor} from '../src/scene-design.mjs';
 import {fitDuration, planCreatorStory, validateCreatorStory} from './storyboard.mjs';
 
@@ -53,10 +54,18 @@ export async function renderStory(job, story, dataDir, stage) {
     const assets = new URL('../public/live/' + topic, import.meta.url);
     await mkdir(assets, {recursive: true});
     let tracks;
-    if (job.project_id === process.env.STUDIO_OFFLINE_PROJECT_ID) {
+    const recipe = JSON.parse(job.recipe ?? 'null');
+    const configuredVoice = process.env.STUDIO_NEURAL2_VOICE?.trim();
+    if (recipe?.voiceModel === 'google-neural2' && recipe.voice !== configuredVoice) {
+      throw new Error('The approved Neural2 voice is unavailable on this worker.');
+    }
+    const neuralVoice = configuredVoice;
+    if (neuralVoice) {
+      tracks = await synthesizeOffline(story, fileURLToPath(assets), topic, stage, neuralNarrator(neuralVoice));
+    } else if (job.project_id === process.env.STUDIO_OFFLINE_PROJECT_ID) {
       tracks = await synthesizeOffline(story, fileURLToPath(assets), topic, stage);
     } else {
-      const voice = JSON.parse(job.recipe);
+      const voice = recipe;
       if (!process.env.ELEVENLABS_API_KEY || !voice.voice) {
         throw new Error('Set ELEVENLABS_API_KEY and ELEVENLABS_VOICE_ID in .env.local.');
       }

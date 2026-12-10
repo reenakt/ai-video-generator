@@ -11,8 +11,10 @@ export function hostedSettings(role) {
   const common = ['STUDIO_DATABASE_URL', 'SUPABASE_URL', 'SUPABASE_SECRET_KEY', 'STUDIO_VIDEO_BUCKET'];
   const offlineOnly = process.env.STUDIO_WORKER_PROJECT_ID &&
     process.env.STUDIO_WORKER_PROJECT_ID === process.env.STUDIO_OFFLINE_PROJECT_ID;
+  const neuralVoice = process.env.STUDIO_NEURAL2_VOICE?.trim();
   const extra = role === 'web' ? [ 'SUPABASE_PUBLISHABLE_KEY', 'STUDIO_PILOT_EMAILS', 'ELEVENLABS_VOICE_ID'] :
-    offlineOnly ? [] : ['GEMINI_API_KEY', 'ELEVENLABS_API_KEY', 'ELEVENLABS_VOICE_ID'];
+    offlineOnly || process.env.STUDIO_TOPIC_WORKER === '1' ? []
+      : neuralVoice ? ['GEMINI_API_KEY'] : ['GEMINI_API_KEY', 'ELEVENLABS_API_KEY', 'ELEVENLABS_VOICE_ID'];
   const missing = [...common, ...extra].filter((name) => !process.env[name]?.trim());
   if (missing.length) throw new Error('Missing hosted settings: ' + missing.join(', '));
   const webUrl = process.env.STUDIO_ORIGIN || process.env.RENDER_EXTERNAL_URL;

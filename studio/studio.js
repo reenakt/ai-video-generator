@@ -190,6 +190,7 @@ function preview(p, focused) {
     ${outdated ? '<p class="previous-version">Showing a video from an earlier storyboard revision.</p>' : ''}
     <div class="video-stage">${player}${p.preview ? `<div class="preview-meta">
       <span>9:16 portrait</span><span>Captions included</span><span id="duration" hidden></span>
+      ${p.educationalSource ? `<a href="${esc(p.educationalSource)}" target="_blank" rel="noopener">Lesson source</a>` : ''}
     </div>` : ''}</div>
     ${p.preview || failed ? `<aside class="panel preview-tools" aria-label="Video actions">
       <h2>${outdated ? 'Earlier video' : p.preview ? 'Video ready' : 'Render failed'}</h2>
@@ -224,7 +225,8 @@ function briefPanel(p) {
 
 function dashboard() {
   return `<div class="section-heading dashboard-heading"><h1>My videos</h1>
-    <button class="primary" data-action="new">New video</button></div>
+    <div class="row">${state.account.instagramHandle ? '<button data-action="educational-topic">Pick an educational topic</button>' : ''}
+    <button class="primary" data-action="new">New video</button></div></div>
     <div class="notice" role="alert">${esc(state.notice)}</div>
     ${state.projects.length ? `<div class="project-grid">${state.projects.map((item) => `
       <button class="project-card" data-project="${item.id}">
@@ -480,6 +482,9 @@ root.addEventListener('click', async (event) => {
       state.project = null;
       state.editing = false;
       history.replaceState(null, '', location.pathname);
+    } else if (action === 'educational-topic') {
+      const result = await api('/educational-topics/pick', 'POST', {});
+      await openProject(result.id, 'preview');
     } else if (action === 'new' || action === 'sample') {
       const result = await api('/projects', 'POST', {sample: action === 'sample'});
       await openProject(result.id);

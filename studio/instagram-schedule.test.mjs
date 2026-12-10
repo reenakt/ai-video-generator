@@ -2,14 +2,15 @@ import assert from 'node:assert/strict';
 import {test} from 'node:test';
 import {instagramSchedule} from './instagram-schedule.mjs';
 
-function setup({video, outcome, row = {job_id: 'render', approved_by: 'owner', attempts: 0}}) {
+function setup({video, outcome, jobId, row = {job_id: 'render', approved_by: 'owner', attempts: 0}}) {
   const writes = [];
   const approvals = [];
   const db = {
     transaction: async (work) => work(),
     async get(query, ...args) {
       if (query.includes('SKIP LOCKED')) {
-        assert.deepEqual(args, [1000, 1000]);
+        if (jobId) assert.match(query, /AND job_id=\?/);
+        assert.deepEqual(args, jobId ? [1000, 1000, jobId] : [1000, 1000]);
         return row;
       }
       assert.deepEqual(args, ['render', 'owner', 'pilot@example.com']);
@@ -24,7 +25,7 @@ function setup({video, outcome, row = {job_id: 'render', approved_by: 'owner', a
     return {state: outcome};
   }};
   return {writes, approvals, worker: instagramSchedule({
-    db, publication, publisherEmail: 'pilot@example.com', clock: () => 1000,
+    db, publication, publisherEmail: 'pilot@example.com', jobId, clock: () => 1000,
   })};
 }
 
@@ -32,6 +33,13 @@ test('scheduled posting skips an obsolete approval', async () => {
   const {approvals, worker} = setup({});
   assert.equal((await worker.dispatchOne()).state, 'needs_review');
   assert.deepEqual(approvals, []);
+});
+
+test('a scoped dispatch can only claim the requested render', async () => {
+  const video = {id: 'render', artifact: 'private/render.mp4'};
+  const {approvals, worker} = setup({video, outcome: 'published', jobId: 'render'});
+  assert.equal((await worker.dispatchOne()).state, 'published');
+  assert.deepEqual(approvals, [video]);
 });
 
 test('a processing Reel is resumed on a later run with the same approval', async () => {

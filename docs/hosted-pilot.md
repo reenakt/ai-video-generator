@@ -43,11 +43,19 @@ This first hosted slice uses an opaque studio session with a lifetime capped at 
 
 If a submission stays pending after a network failure or restart, check the Creator profile and Meta before clearing its database record. The studio retains the record when Meta might already have received the publish request.
 
-### Scheduled posting development
+### Scheduled posting
 
 Apply [003_instagram_schedule.sql](../studio/migrations/003_instagram_schedule.sql) before enabling scheduling. An authenticated publishing account can approve the current render for a future time with `POST /api/projects/:id/instagram-schedule`. Send `jobId`, `operation: "schedule"`, and `publishAt` as a UTC epoch in milliseconds. The same endpoint supports `operation: "cancel"` before the first dispatch. Use `GET` to check the current render's schedule.
 
-The dispatcher entry point is `node scripts/instagram-dispatch.mjs`. Run it in a dedicated Cloud Run Job with the same server-only database, storage, and publishing settings. It picks up due approvals, verifies the render is still current, and uses the same publication record as manual posting. Leave the Cloud Scheduler trigger disabled until the scheduling controls and end-to-end dispatch have been verified in the pilot.
+The pilot uses the `explainer-instagram-approved` Cloud Scheduler trigger in `us-east4` to run `explainer-instagram-publisher` every five minutes. The publisher checks due approvals, verifies that each render is still current, and shares publication records with the manual flow. A single render can receive one publication receipt. Uncertain submissions require review before another attempt.
+
+The time chosen in Preview is the earliest time the dispatcher can submit the video. Allow up to one polling interval and additional time for Instagram to process it. To pause recurring dispatch, pause `explainer-instagram-approved` in Cloud Scheduler. This keeps pending schedules in Supabase and cannot stop an upload already submitted to Instagram.
+
+### Educational topic queue
+
+Apply [004_educational_topics.sql](../studio/migrations/004_educational_topics.sql). In **My videos**, the pilot publisher can choose **Pick an educational topic** to create and queue an unused, source-backed lesson. The finished MP4 appears privately in Preview with its source. Use the existing Preview controls to approve the finished video for posting by scheduling it.
+
+The existing publisher invokes `explainer-topic-render` only when it finds queued educational renders and no active educational render. Set `STUDIO_TOPIC_RENDER_URL` on the publisher to the Google Cloud Run Jobs API URL for that renderer and grant the publisher identity Cloud Run Invoker on that job. Run the renderer with `STUDIO_TOPIC_WORKER=1`, `STUDIO_WORKER_ONCE=1`, and `STUDIO_NEURAL2_VOICE=en-US-Neural2-F`. It uses the database and storage secrets and its Cloud Run identity for narration. The topic worker does not claim manual projects or write publication schedules.
 
 ## Free Render pilot
 

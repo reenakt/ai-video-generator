@@ -1,13 +1,15 @@
 import {randomUUID} from 'node:crypto';
 
-export function instagramSchedule({db, publication, publisherEmail, clock = Date.now}) {
+export function instagramSchedule({db, publication, publisherEmail, jobId, clock = Date.now}) {
   async function claim() {
     return db.transaction(async () => {
       const now = clock();
+      const filter = jobId ? 'AND job_id=?' : '';
       const row = await db.get(`SELECT * FROM instagram_schedule
         WHERE next_attempt_at<=? AND
           (state='scheduled' OR (state='running' AND lease_until<=?))
-        ORDER BY next_attempt_at,job_id LIMIT 1 FOR UPDATE SKIP LOCKED`, now, now);
+          ${filter}
+        ORDER BY next_attempt_at,job_id LIMIT 1 FOR UPDATE SKIP LOCKED`, now, now, ...(jobId ? [jobId] : []));
       if (!row) return null;
       const leaseId = randomUUID();
       await db.run(`UPDATE instagram_schedule SET state='running',lease_id=?,lease_until=?,attempts=attempts+1

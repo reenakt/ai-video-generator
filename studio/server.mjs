@@ -1,5 +1,5 @@
 import {createServer} from 'node:http';
-import {createHash, randomBytes, randomUUID, scrypt, timingSafeEqual} from 'node:crypto';
+import {createHash, randomBytes, randomInt, randomUUID, scrypt, timingSafeEqual} from 'node:crypto';
 import {createReadStream, mkdirSync, readFileSync, statSync} from 'node:fs';
 import {join, resolve} from 'node:path';
 import {rm} from 'node:fs/promises';
@@ -11,6 +11,7 @@ import {config, createStory, renderStory} from './pipeline.mjs';
 import {durations} from '../src/scene-design.mjs';
 import {reviseCreatorScene, validateCreatorStory} from './storyboard.mjs';
 import {instagramHandle, instagramPublications} from './instagram-publication.mjs';
+import {availableTopics, educationalVoice} from './educational-topics.mjs';
 
 const hashPassword = promisify(scrypt);
 const root = fileURLToPath(new URL('../', import.meta.url));
@@ -20,6 +21,7 @@ mkdirSync(renders, {recursive: true, mode: 0o700});
 const hosted = process.env.STUDIO_MODE === 'hosted';
 const role = process.env.STUDIO_ROLE ?? 'web';
 const projectScope = process.env.STUDIO_WORKER_PROJECT_ID;
+const topicWorker = process.env.STUDIO_TOPIC_WORKER === '1';
 const settings = hosted ? hostedSettings(role) : null;
 const {get, run, all, transaction, postgres, close} = hosted
   ? postgresDatabase(settings)
@@ -119,6 +121,8 @@ async function projectView(project, account) {
     ? {jobId: ready.id, ...await instagram.status(ready.id),
       schedule: await get('SELECT state,publish_at,attempts,detail FROM instagram_schedule WHERE job_id=?', ready.id) ?? null}
     : null;
+  const topic = account && canPublish(account) &&
+    await get('SELECT source_url FROM educational_topic_picks WHERE project_id=?', project.id);
   return {
     id: project.id, title: project.title, brief: project.brief, version: project.version,
     updatedAt: project.updated_at, sample: Boolean(project.sample), targetSeconds: project.target_seconds,
@@ -126,6 +130,7 @@ async function projectView(project, account) {
     job: job ?? null,
     preview: ready ? {jobId: ready.id, revisionId: ready.revision_id, url: `/api/projects/${project.id}/video/${ready.id}`} : null,
     ...(instagramState && {instagram: instagramState}),
+    ...(topic && {educationalSource: topic.source_url}),
   };
 }
 
@@ -169,9 +174,9 @@ function renderRecipe(project, savedRecipe) {
   return hasSavedVoice ? savedRecipe : JSON.stringify({voice, voiceModel});
 }
 
-async function makeJob(project, kind, payload, revision = null) {
+async function makeJob(project, kind, payload, revision = null, savedRecipe) {
   const id = randomUUID();
-  const recipe = kind === 'render' ? renderRecipe(project) : null;
+  const recipe = kind === 'render' ? renderRecipe(project, savedRecipe) : null;
   await run(`INSERT INTO jobs
        (id,project_id,kind,state,stage,project_version,payload,revision_id,recipe,sample,created_at)
        VALUES (?,?,?,'queued','Queued',?,?,?,?,?,?)`,
@@ -188,7 +193,8 @@ async function claimJob() {
   });
   return transaction(async () => {
     const time = Date.now();
-    const scopeClause = projectScope ? ' AND project_id=?' : '';
+    const scopeClause = (projectScope ? ' AND project_id=?' : '') + (topicWorker
+      ? " AND kind='render' AND EXISTS (SELECT 1 FROM educational_topic_picks t WHERE t.project_id=jobs.project_id)" : '');
     const args = projectScope ? [time, projectScope] : [time];
     await run(`UPDATE jobs SET state='failed',stage='Needs attention',error='Worker stopped repeatedly. Retry this job.'
       WHERE state='running' AND lease_until<=? AND attempts>=3${scopeClause}`, ...args);
@@ -375,10 +381,32 @@ export const server = createServer(async (req, res) => {
       return send(res, 200, {});
     }
     if (method === 'GET' && pathname === '/api/me') return send(res, 200, accountView(account));
+    if (method === 'POST' && pathname === '/api/educational-topics/pick') {
+      if (!canPublish(account)) throw problem(404, 'The educational topic queue is unavailable.');
+      await body(req);
+      const id = await transaction(async () => {
+        await get('SELECT id FROM accounts WHERE id=? FOR UPDATE', account.id);
+        const picks = await all('SELECT topic_id FROM educational_topic_picks WHERE owner_id=?', account.id);
+        const projects = await all('SELECT title FROM projects WHERE owner_id=?', account.id);
+        const fresh = availableTopics(picks.map(row => row.topic_id), projects.map(row => row.title));
+        if (!fresh.length) throw problem(409, 'All curated topics have been used.');
+        const {id: topicId, story, source} = fresh[randomInt(fresh.length)];
+        const id = randomUUID(), revision = randomUUID(), timestamp = now();
+        await run(`INSERT INTO projects (id,owner_id,title,brief,updated_at,target_seconds)
+          VALUES (?,?,?,?,?,30)`, id, account.id, story.title, story.title, timestamp);
+        await run('INSERT INTO revisions VALUES (?,?,?,?)', revision, id, JSON.stringify(story), timestamp);
+        await run('UPDATE projects SET revision_id=? WHERE id=?', revision, id);
+        await run('INSERT INTO educational_topic_picks VALUES (?,?,?,?)', account.id, topicId, id, source);
+        await makeJob({id, version: 1, sample: 0}, 'render', {}, revision,
+          JSON.stringify({voice: educationalVoice, voiceModel: 'google-neural2'}));
+        return id;
+      });
+      return send(res, 202, {id});
+    }
     if (pathname === '/api/projects') {
       if (method === 'GET') {
         const projects = await all('SELECT * FROM projects WHERE owner_id=? ORDER BY updated_at DESC', account.id);
-        return send(res, 200, await Promise.all(projects.map(projectView)));
+        return send(res, 200, await Promise.all(projects.map(project => projectView(project))));
       }
       if (method === 'POST') {
         const data = await body(req);

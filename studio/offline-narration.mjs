@@ -25,14 +25,14 @@ async function convertSpeech(input, output, tempo) {
 
 function readSpeech(wav) {
   if (wav.toString('ascii', 0, 4) !== 'RIFF' || wav.toString('ascii', 8, 12) !== 'WAVE') {
-    throw new Error('Offline voice returned an invalid WAV.');
+    throw new Error('Narration returned an invalid WAV.');
   }
   let format, pcm;
   for (let offset = 12; offset + 8 <= wav.length;) {
     const type = wav.toString('ascii', offset, offset + 4);
     const size = wav.readUInt32LE(offset + 4);
     const chunk = wav.subarray(offset + 8, offset + 8 + size);
-    if (chunk.length !== size) throw new Error('Offline voice returned a truncated WAV.');
+    if (chunk.length !== size) throw new Error('Narration returned a truncated WAV.');
     if (type === 'fmt ') format = chunk;
     if (type === 'data') pcm = chunk;
     offset += 8 + size + (size % 2);
@@ -40,13 +40,13 @@ function readSpeech(wav) {
   if (!format || format.length < 16 || format.readUInt16LE(0) !== 1 ||
       format.readUInt16LE(2) !== 1 || format.readUInt32LE(4) !== 24000 ||
       format.readUInt16LE(14) !== 16 || !pcm?.length || pcm.length % 2) {
-    throw new Error('Offline voice returned an unsupported WAV format.');
+    throw new Error('Narration returned an unsupported WAV format.');
   }
   // Preserve quiet speech near both edges while removing the voice engine's padding.
   let start = 0, end = pcm.length - 2;
   while (start <= end && Math.abs(pcm.readInt16LE(start)) < 50) start += 2;
   while (end > start && Math.abs(pcm.readInt16LE(end)) < 50) end -= 2;
-  if (start > end) throw new Error('Offline voice returned silent audio.');
+  if (start > end) throw new Error('Narration returned silent audio.');
   return pcm.subarray(Math.max(0, start - 480), end + 482);
 }
 
@@ -83,15 +83,15 @@ async function changeTempo(pcm, tempo, work) {
   return convertSpeech(input, join(work, 'tempo-output.wav'), tempo);
 }
 
-export async function synthesizeOffline(story, assets, topic, stage) {
+export async function synthesizeOffline(story, assets, topic, stage, narrate) {
   const work = await mkdtemp(join(tmpdir(), 'studio-voice-'));
   const spoken = [];
   try {
     for (const [index, scene] of story.scenes.entries()) {
-      await stage(`Narrating scene ${index + 1} of ${story.scenes.length} (offline)`);
+      await stage(`Narrating scene ${index + 1} of ${story.scenes.length} (${narrate ? 'Neural2' : 'offline'})`);
       const lines = [];
       for (const [line, caption] of scene.lines.entries()) {
-        lines.push(await speakLine(caption, work, index, line));
+        lines.push(narrate ? readSpeech(await narrate(caption)) : await speakLine(caption, work, index, line));
       }
       spoken.push(lines);
     }
@@ -101,10 +101,10 @@ export async function synthesizeOffline(story, assets, topic, stage) {
     const targetFrames = Math.round((story.targetSeconds - 0.65) * 30) - clips.length * (pauseFrames + 1);
     const tempo = samples / (targetFrames * samplesPerFrame);
     if (tempo < 0.7 || tempo > 1.4) {
-      throw new Error('Offline narration does not fit the target at a clear speaking pace.');
+      throw new Error('Narration does not fit the target at a clear speaking pace.');
     }
 
-    await stage('Aligning offline narration');
+    await stage('Aligning narration');
     const tracks = {};
     for (const [index, scene] of story.scenes.entries()) {
       const beats = [];
