@@ -115,14 +115,17 @@ async function projectView(project, account) {
   const revision = project.revision_id && await get('SELECT * FROM revisions WHERE id=?', project.revision_id);
   const job = await get(`SELECT id,kind,state,stage,error,revision_id FROM jobs WHERE project_id=? ORDER BY ${queueOrder} DESC LIMIT 1`, project.id);
   const ready = project.ready_job_id && await get('SELECT id,revision_id FROM jobs WHERE id=?', project.ready_job_id);
+  const instagramState = account && canPublish(account) && ready && ready.revision_id === revision?.id
+    ? {jobId: ready.id, ...await instagram.status(ready.id),
+      schedule: await get('SELECT state,publish_at,attempts,detail FROM instagram_schedule WHERE job_id=?', ready.id) ?? null}
+    : null;
   return {
     id: project.id, title: project.title, brief: project.brief, version: project.version,
     updatedAt: project.updated_at, sample: Boolean(project.sample), targetSeconds: project.target_seconds,
     revision: revision ? {id: revision.id, ...JSON.parse(revision.storyboard)} : null,
     job: job ?? null,
     preview: ready ? {jobId: ready.id, revisionId: ready.revision_id, url: `/api/projects/${project.id}/video/${ready.id}`} : null,
-    ...(account && canPublish(account) && ready?.revision_id === revision?.id && ready &&
-      {instagram: {jobId: ready.id, ...await instagram.status(ready.id)}}),
+    ...(instagramState && {instagram: instagramState}),
   };
 }
 
@@ -392,14 +395,40 @@ export const server = createServer(async (req, res) => {
     if (!project) throw problem(404, 'Project not found.');
     const action = match[2];
     if (method === 'GET' && !action) return send(res, 200, await projectView(project, account));
-    if (method === 'POST' && action === 'instagram') {
+    if (['instagram', 'instagram-schedule'].includes(action) &&
+        (method === 'POST' || (action === 'instagram-schedule' && method === 'GET'))) {
       if (!canPublish(account)) throw problem(404, 'Instagram publishing is unavailable.');
       const video = await get(`SELECT j.id,j.artifact,p.title FROM projects p JOIN jobs j
         ON j.id=p.ready_job_id AND j.project_id=p.id AND j.revision_id=p.revision_id
         WHERE p.id=? AND p.owner_id=? AND j.kind='render' AND j.state='succeeded'`, project.id, account.id);
       if (!video?.artifact) throw problem(409, 'Render the current storyboard before publishing.');
+      if (action === 'instagram-schedule' && method === 'GET') {
+        const entry = await get('SELECT state,publish_at,detail FROM instagram_schedule WHERE job_id=?', video.id);
+        return send(res, 200, {jobId: video.id, schedule: entry ?? null});
+      }
       const data = await body(req);
       if (data.jobId !== video.id) throw problem(409, 'The preview changed. Reopen it before publishing.');
+      if (action === 'instagram-schedule') {
+        if (data.operation === 'cancel') {
+          const cancelled = await run(`UPDATE instagram_schedule SET state='cancelled'
+            WHERE job_id=? AND approved_by=? AND state='scheduled' AND attempts=0`, video.id, account.id);
+          if (!cancelled.changes) throw problem(409, 'This schedule is no longer available to cancel.');
+          return send(res, 200, {jobId: video.id, state: 'cancelled'});
+        }
+        const publishAt = data.publishAt;
+        if (data.operation !== 'schedule' || !Number.isSafeInteger(publishAt) || publishAt <= Date.now() ||
+            publishAt > Date.now() + 30 * 24 * 60 * 60_000) {
+          throw problem(422, 'Choose a publishing time within the next 30 days.');
+        }
+        if ((await instagram.status(video.id)).state !== 'ready') throw problem(409, 'Instagram submission has already started.');
+        const scheduled = await run(`INSERT INTO instagram_schedule (job_id,approved_by,publish_at,next_attempt_at)
+          VALUES (?,?,?,?) ON CONFLICT (job_id) DO UPDATE SET
+            publish_at=EXCLUDED.publish_at,next_attempt_at=EXCLUDED.next_attempt_at,state='scheduled',detail=NULL
+          WHERE instagram_schedule.state IN ('scheduled','cancelled') AND instagram_schedule.attempts=0`,
+        video.id, account.id, publishAt, publishAt);
+        if (!scheduled.changes) throw problem(409, 'This video already has a publishing attempt.');
+        return send(res, 202, {jobId: video.id, publishAt, state: 'scheduled'});
+      }
       return send(res, 200, {jobId: video.id, ...await instagram.publish(video)});
     }
     if (['GET', 'HEAD'].includes(method) && action?.startsWith('video/')) {

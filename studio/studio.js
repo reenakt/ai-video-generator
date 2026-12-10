@@ -133,6 +133,25 @@ function download(p) {
   return `<a class="button primary" href="${esc(p.preview.url)}" download="explainer.mp4">Download MP4</a>`;
 }
 
+function scheduleControls(schedule) {
+  const timezone = Intl.DateTimeFormat().resolvedOptions().timeZone;
+  if (schedule && !['cancelled', 'published'].includes(schedule.state)) {
+    const time = new Date(Number(schedule.publish_at)).toLocaleString(undefined, {
+      dateStyle: 'medium', timeStyle: 'short',
+    });
+    return `<p class="small" role="status">${schedule.state === 'needs_review' ? 'Schedule needs review' : 'Scheduled'} · ${esc(time)} (${esc(timezone)})</p>
+      ${schedule.detail ? `<p class="small">${esc(schedule.detail)}</p>` : ''}
+      ${schedule.state === 'scheduled' && schedule.attempts === 0
+        ? '<button data-action="cancel-instagram-schedule">Cancel schedule</button>' : ''}`;
+  }
+  return `<form id="instagram-schedule" class="instagram-schedule">
+    <label for="instagram-publish-at">Publish date and time</label>
+    <input id="instagram-publish-at" name="publishAt" type="datetime-local" required>
+    <p class="small">Time zone: ${esc(timezone)}</p>
+    <button type="submit">Schedule Reel</button>
+  </form>`;
+}
+
 function instagramAction(p) {
   const handle = state.account.instagramHandle;
   if (!handle || !canShare(p)) return '';
@@ -143,9 +162,13 @@ function instagramAction(p) {
   if (['preparing', 'publishing'].includes(entry?.state)) {
     return '<p class="small" role="status">Instagram submission pending. Refresh to check its status.</p>';
   }
+  if (entry?.schedule && !['cancelled', 'published'].includes(entry.schedule.state)) {
+    return scheduleControls(entry.schedule);
+  }
   return `<button data-action="instagram">${entry?.state === 'processing'
     ? 'Continue Instagram publish' : 'Publish to Instagram'}</button>
-    <p class="small" role="status">@${esc(handle)} · ${entry?.state === 'processing' ? 'Video processing' : 'Public Reel'}</p>`;
+    <p class="small" role="status">@${esc(handle)} · ${entry?.state === 'processing' ? 'Video processing' : 'Public Reel'}</p>
+    ${(!entry || entry.state === 'ready') ? scheduleControls(entry?.schedule) : ''}`;
 }
 
 function preview(p, focused) {
@@ -394,6 +417,20 @@ root.addEventListener('submit', async (event) => {
       state.promptedScene = null;
       draw();
     }
+    if (event.target.id === 'instagram-schedule') {
+      const p = state.project;
+      const path = `/projects/${p.id}`;
+      const input = data.get('publishAt');
+      const selected = new Date(input);
+      const publishAt = selected.getTime();
+      const local = new Date(publishAt - selected.getTimezoneOffset() * 60_000);
+      if (!Number.isFinite(publishAt) || local.toISOString().slice(0, 16) !== input || publishAt <= Date.now()) {
+        throw new Error('Choose a valid future publishing time in your time zone.');
+      }
+      await api(path + '/instagram-schedule', 'POST', {jobId: p.preview.jobId, operation: 'schedule', publishAt});
+      remember(await api(path));
+      draw();
+    }
     if (event.target.id === 'revision') {
       const p = state.project;
       const scenes = p.revision.scenes.map((scene, i) => ({
@@ -446,6 +483,11 @@ root.addEventListener('click', async (event) => {
     } else if (action === 'new' || action === 'sample') {
       const result = await api('/projects', 'POST', {sample: action === 'sample'});
       await openProject(result.id);
+    } else if (action === 'cancel-instagram-schedule') {
+      const p = state.project;
+      const path = `/projects/${p.id}`;
+      await api(path + '/instagram-schedule', 'POST', {jobId: p.preview.jobId, operation: 'cancel'});
+      remember(await api(path));
     } else if (action === 'instagram') {
       const p = state.project;
       const path = `/projects/${p.id}`;

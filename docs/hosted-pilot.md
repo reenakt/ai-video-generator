@@ -43,6 +43,12 @@ This first hosted slice uses an opaque studio session with a lifetime capped at 
 
 If a submission stays pending after a network failure or restart, check the Creator profile and Meta before clearing its database record. The studio retains the record when Meta might already have received the publish request.
 
+### Scheduled posting development
+
+Apply [003_instagram_schedule.sql](../studio/migrations/003_instagram_schedule.sql) before enabling scheduling. An authenticated publishing account can approve the current render for a future time with `POST /api/projects/:id/instagram-schedule`. Send `jobId`, `operation: "schedule"`, and `publishAt` as a UTC epoch in milliseconds. The same endpoint supports `operation: "cancel"` before the first dispatch. Use `GET` to check the current render's schedule.
+
+The dispatcher entry point is `node scripts/instagram-dispatch.mjs`. Run it in a dedicated Cloud Run Job with the same server-only database, storage, and publishing settings. It picks up due approvals, verifies the render is still current, and uses the same publication record as manual posting. Leave the Cloud Scheduler trigger disabled until the scheduling controls and end-to-end dispatch have been verified in the pilot.
+
 ## Free Render pilot
 
 Set **Blueprint Path** to `render-free.yaml` on `dev`. It deploys one Free web service. Enter the web and shared variables listed above and use the assigned HTTPS URL for Supabase Auth.
