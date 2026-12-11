@@ -7,6 +7,7 @@ import {visualFor} from './scene-design.mjs';
 import {moonVisuals} from './moon-preset.mjs';
 import {WaterCycleDiagram, waterCycleScenes} from './water-cycle.jsx';
 import {RainbowDiagram, rainbowScenes} from './rainbow-diagram.jsx';
+import {EducationDiagram, educationDiagram} from './education-diagrams.jsx';
 
 const butterflyStages = [
   {id: 'butterflyEgg', title: 'Egg', color: '#e2eeb0', symbol: '🍃', detail: 'An egg on a leaf'},
@@ -112,7 +113,8 @@ function Stage({stage, index, track, title, stages}) {
     </div>
     <h1 style={{fontSize: stage.visual ? 84 : stage.code || stage.id.startsWith('water') ? 112 : 132, margin: '44px 0 55px', lineHeight: 1, letterSpacing: -5}}>{stage.title}</h1>
     <div style={{opacity: reveal, transform: `translateY(${20 * (1 - reveal)}px)`}}>
-      {stage.rainbow ? <RainbowDiagram index={index} frame={frame} track={track} />
+      {stage.education ? <EducationDiagram topic={stage.education} index={index} frame={frame} track={track} />
+        : stage.rainbow ? <RainbowDiagram index={index} frame={frame} track={track} />
         : stage.water ? <WaterCycleDiagram index={index} frame={frame} track={track} />
         : stage.moon ? <MoonDiagram index={index} frame={frame} track={track} />
         : stage.visual ? <MotionTemplate visual={stage.visual} frame={frame} track={track} />
@@ -157,11 +159,12 @@ export function CreatorVideo({tracks, title, scenes}) {
   const colors = ['#dedcfb', '#d1eee9', '#ffe6c5', '#dceafb'];
   const moon = moonVisuals(title, scenes);
   const water = waterCycleScenes(title, scenes);
+  const education = educationDiagram(title, scenes);
   const rainbow = title === 'How Do Rainbows Form?' && scenes.length === rainbowScenes.length &&
     scenes.every((scene, index) => scene.detail === rainbowScenes[index]);
   const stages = scenes.map((scene, index) => ({
     id: scene.id, title: scene.detail, color: colors[index % colors.length],
-    detail: scene.detail, moon: moon[index], water, rainbow, visual: visualFor(scene),
+    detail: scene.detail, moon: moon[index], water, rainbow, education, visual: visualFor(scene),
   }));
   return <Cycle title={title} tracks={tracks} stages={stages} />;
 }

@@ -29,6 +29,18 @@ const catalog = [
     ['Density makes it float', ['With the same mass spread over more space, ice is less dense.', 'Ice floats because it is less dense than the water around it.'], ['Lower density', 'Ice floats']],
     ['A frozen lake', ['That is why a lake can freeze at the surface first.', 'There can still be liquid water below the ice.'], ['Ice at the surface', 'Water underneath']],
   ]),
+  topic('compass', 'How Does a Compass Find North?', 'https://www.ncei.noaa.gov/products/magnetic-declination', [
+    ['A needle that turns', ['Set down a compass and watch its needle swing.', 'The needle is a small magnet that can turn freely.'], ['Free needle', 'Small magnet']],
+    ['Earth has a magnetic field', ['Earth has a magnetic field around it.', 'The compass needle lines up with the field where it sits.'], ['Earth’s field', 'Needle aligns']],
+    ['Two kinds of north', ['True north points toward the geographic North Pole.', 'The compass points along the local field, toward magnetic north.'], ['True north', 'Magnetic north']],
+    ['Finding your bearing', ['The angle between them is called magnetic declination.', 'Use the local declination to turn a compass reading into a map bearing.'], ['Local declination', 'Map bearing']],
+  ]),
+  topic('day-and-night', 'What Causes Day and Night?', 'https://www.nasa.gov/learning-resources/for-kids-and-students/what-is-earth/', [
+    ['Earth is turning', ['The Sun seems to move across our sky each day.', 'Earth is spinning, and we move with it.'], ['Earth spins', 'Sun appears to move']],
+    ['One bright half', ['Sunlight reaches the half of Earth facing the Sun.', 'On the side facing away, it is night.'], ['Sunlit side', 'Night side']],
+    ['Sunrise to sunset', ['As your part of Earth turns into sunlight, the Sun rises.', 'When it turns away from the light, the Sun sets.'], ['Into the light', 'Away from the light']],
+    ['The cycle repeats', ['Earth makes a turn in about one day.', 'As it keeps spinning, daytime and nighttime keep taking turns.'], ['One turn', 'Day and night']],
+  ]),
 ];
 
 const normalize = (title) => title.toLowerCase().replace(/[^a-z0-9]+/gu, ' ').trim();

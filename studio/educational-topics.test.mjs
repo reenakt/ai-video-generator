@@ -5,7 +5,7 @@ import {dispatchTopicRender} from './topic-render-dispatch.mjs';
 
 test('the curated picker excludes already picked topics and matching manual projects', () => {
   const choices = availableTopics(['blue-sky'], [' WHAT causes the seasons?! ']);
-  assert.deepEqual(choices.map(choice => choice.id), ['floating-ice']);
+  assert.deepEqual(choices.map(choice => choice.id), ['floating-ice', 'compass', 'day-and-night']);
   assert.equal(choices[0].story.targetSeconds, 30);
 });
 
