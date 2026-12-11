@@ -49,6 +49,38 @@ test('a failed Instagram publish makes one request and keeps provider details ou
   assert.equal(calls, 1);
 });
 
+test('a missing publish receipt is reconciled from the same Meta container without submitting again', async () => {
+  const database = new DatabaseSync(':memory:');
+  try {
+    database.exec(`CREATE TABLE instagram_publications (
+      job_id TEXT PRIMARY KEY, state TEXT, container_id TEXT, media_id TEXT, permalink TEXT);
+      CREATE TABLE instagram_schedule (job_id TEXT, state TEXT, detail TEXT, lease_id TEXT, lease_until INTEGER);
+      INSERT INTO instagram_publications (job_id,state,container_id) VALUES ('render','publishing','222');
+      INSERT INTO instagram_schedule (job_id,state) VALUES ('render','needs_review');`);
+    let status = 'FINISHED';
+    let calls = 0;
+    const service = instagramPublications({
+      accessToken: 'test-token',
+      get: (sql, ...args) => database.prepare(sql).get(...args),
+      run: (sql, ...args) => database.prepare(sql).run(...args),
+      fetcher: async (url, init) => {
+        calls++;
+        assert.equal(url.pathname, '/v27.0/222');
+        assert.equal(init.method, 'GET');
+        return Response.json({status_code: status});
+      },
+    });
+    assert.deepEqual(await service.reconcile('render'), {state: 'publishing'});
+    status = 'PUBLISHED';
+    assert.deepEqual(await service.publish({id: 'render'}), {state: 'published'});
+    assert.deepEqual(await service.reconcile('render'), {state: 'published'});
+    assert.equal(database.prepare('SELECT state FROM instagram_schedule').get().state, 'published');
+    assert.equal(calls, 2);
+  } finally {
+    database.close();
+  }
+});
+
 test('the preview resumes processing and concurrent requests submit one Reel', async () => {
   const database = new DatabaseSync(':memory:');
   database.exec(`CREATE TABLE instagram_publications (

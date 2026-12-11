@@ -117,10 +117,15 @@ async function projectView(project, account, {summary = false} = {}) {
   const revision = project.revision_id && await get('SELECT * FROM revisions WHERE id=?', project.revision_id);
   const job = await get(`SELECT id,kind,state,stage,error,revision_id FROM jobs WHERE project_id=? ORDER BY ${queueOrder} DESC LIMIT 1`, project.id);
   const ready = project.ready_job_id && await get('SELECT id,revision_id FROM jobs WHERE id=?', project.ready_job_id);
-  const instagramState = account && canPublish(account) && ready && ready.revision_id === revision?.id
-    ? {jobId: ready.id, ...await instagram.status(ready.id, {resolvePermalink: !summary}),
-      schedule: await get('SELECT state,publish_at,attempts,detail FROM instagram_schedule WHERE job_id=?', ready.id) ?? null}
-    : null;
+  let instagramState;
+  if (account && canPublish(account) && ready && ready.revision_id === revision?.id) {
+    const schedule = await get('SELECT state,publish_at,next_attempt_at,attempts,detail FROM instagram_schedule WHERE job_id=?', ready.id);
+    instagramState = {
+      jobId: ready.id, ...await instagram.status(ready.id, {resolvePermalink: !summary}),
+      schedule: schedule ? {...schedule, delayed: schedule.state === 'scheduled' &&
+        Date.now() - Number(schedule.next_attempt_at) >= 15 * 60_000} : null,
+    };
+  }
   const topic = !summary && account && canPublish(account) &&
     await get('SELECT source_url FROM educational_topic_picks WHERE project_id=?', project.id);
   return {
@@ -423,7 +428,7 @@ export const server = createServer(async (req, res) => {
     if (!project) throw problem(404, 'Project not found.');
     const action = match[2];
     if (method === 'GET' && !action) return send(res, 200, await projectView(project, account));
-    if (['instagram', 'instagram-schedule'].includes(action) &&
+    if (['instagram', 'instagram-schedule', 'instagram-reconcile'].includes(action) &&
         (method === 'POST' || (action === 'instagram-schedule' && method === 'GET'))) {
       if (!canPublish(account)) throw problem(404, 'Instagram publishing is unavailable.');
       const video = await get(`SELECT j.id,j.artifact,p.title FROM projects p JOIN jobs j
@@ -436,6 +441,9 @@ export const server = createServer(async (req, res) => {
       }
       const data = await body(req);
       if (data.jobId !== video.id) throw problem(409, 'The preview changed. Reopen it before publishing.');
+      if (action === 'instagram-reconcile') {
+        return send(res, 200, {jobId: video.id, ...await instagram.reconcile(video.id)});
+      }
       if (action === 'instagram-schedule') {
         if (data.operation === 'retry') {
           const restarted = await run(`UPDATE instagram_schedule

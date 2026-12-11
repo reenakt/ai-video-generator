@@ -11,7 +11,7 @@ export function instagramPublications({accessToken, videos, get, run, fetcher}) 
   async function view(row, resolvePermalink = true) {
     if (row?.state !== 'published') return {state: row?.state ?? 'ready'};
     if (row.permalink) return {state: 'published', permalink: row.permalink};
-    if (!resolvePermalink) return {state: 'published'};
+    if (!resolvePermalink || !row.media_id) return {state: 'published'};
     try {
       const permalink = await client.permalink(row.media_id);
       await run('UPDATE instagram_publications SET permalink=? WHERE job_id=?', permalink, row.job_id);
@@ -19,6 +19,20 @@ export function instagramPublications({accessToken, videos, get, run, fetcher}) 
     } catch {
       return {state: 'published'};
     }
+  }
+
+  async function confirmPublished(row) {
+    await run(`UPDATE instagram_publications SET state='published'
+      WHERE job_id=? AND container_id=? AND state IN ('processing','publishing')`, row.job_id, row.container_id);
+    await run(`UPDATE instagram_schedule SET state='published',detail=NULL,lease_id=NULL,lease_until=NULL
+      WHERE job_id=? AND state IN ('scheduled','running','needs_review')`, row.job_id);
+    return view(await read(row.job_id));
+  }
+
+  async function reconcile(row) {
+    if (row?.state !== 'publishing' || !row.container_id) return view(row);
+    const status = await client.containerStatus(row.container_id);
+    return status === 'PUBLISHED' ? confirmPublished(row) : view(row);
   }
 
   async function advance(video, account) {
@@ -41,6 +55,7 @@ export function instagramPublications({accessToken, videos, get, run, fetcher}) 
     }
     if (row.state !== 'processing') return view(row);
     const status = await client.containerStatus(row.container_id);
+    if (status === 'PUBLISHED') return confirmPublished(row);
     if (['ERROR', 'EXPIRED'].includes(status)) {
       await run("DELETE FROM instagram_publications WHERE job_id=? AND state='processing' AND container_id=?", video.id, row.container_id);
       throw problem(422, 'Instagram could not process the video. You can retry from the preview.');
@@ -65,10 +80,17 @@ export function instagramPublications({accessToken, videos, get, run, fetcher}) 
     async status(jobId, {resolvePermalink = true} = {}) {
       return view(await read(jobId), resolvePermalink);
     },
+    async reconcile(jobId) {
+      try {
+        return await reconcile(await read(jobId));
+      } catch {
+        throw problem(502, 'Could not verify the submission with Instagram. Check the Reel on your profile.');
+      }
+    },
     async publish(video) {
       try {
         const row = await read(video.id);
-        if (row && row.state !== 'processing') return view(row);
+        if (row && row.state !== 'processing') return reconcile(row);
         const account = await client.account(instagramHandle, instagramAccountId);
         if (!(await client.publishingAllowance(account.id)).available) {
           throw problem(429, 'This Instagram account has reached its publishing limit.');

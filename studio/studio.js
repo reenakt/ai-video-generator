@@ -34,6 +34,7 @@ function projectStatus(project) {
   const {state: publication, schedule} = project.instagram ?? {};
   if (publication === 'published') return 'Published';
   if (schedule?.state === 'needs_review') return 'Publish needs review';
+  if (schedule?.delayed) return 'Publishing delayed';
   if (['preparing', 'publishing'].includes(publication) && schedule?.state !== 'running') return 'Check Instagram';
   if (schedule?.state === 'running' || publication === 'processing') return 'Publishing';
   if (schedule?.state === 'scheduled') return 'Scheduled';
@@ -48,6 +49,7 @@ function projectIssue(project, status) {
   if (status === 'Needs attention') return project.job.error || 'Open the project to retry.';
   if (status === 'Publish needs review') return project.instagram.schedule.detail || 'Open Preview to review the schedule.';
   if (status === 'Check Instagram') return 'Open Preview to check the submission.';
+  if (status === 'Publishing delayed') return 'This Reel is past its scheduled time. Open Preview to check progress.';
   return '';
 }
 
@@ -156,6 +158,7 @@ function scheduleControls(schedule) {
       dateStyle: 'medium', timeStyle: 'short',
     });
     return `<p class="small" role="status">${schedule.state === 'needs_review' ? 'Schedule needs review' : 'Scheduled'} · ${esc(time)} (${esc(timezone)})</p>
+      ${schedule.delayed ? '<p class="small">Publishing is past the scheduled time.</p>' : ''}
       ${schedule.detail ? `<p class="small">${esc(schedule.detail)}</p>` : ''}
       ${schedule.state === 'needs_review' ? '<button data-action="retry-instagram-schedule">Retry scheduled post</button>' : ''}
       ${schedule.state === 'scheduled' && schedule.attempts === 0
@@ -175,11 +178,12 @@ function instagramAction(p) {
   const entry = p.instagram?.jobId === p.preview.jobId ? p.instagram : null;
   if (entry?.state === 'published') return entry.permalink
     ? `<a class="button" href="${esc(entry.permalink)}" target="_blank" rel="noopener">View Reel on Instagram</a>`
-    : '<p class="small" role="status">Published to Instagram.</p>';
+    : `<p class="small" role="status">Instagram confirmed the Reel was published.</p>
+      <a class="button" href="https://www.instagram.com/${encodeURIComponent(handle)}/reels/" target="_blank" rel="noopener">Open Instagram Reels</a>`;
   if (['preparing', 'publishing'].includes(entry?.state)) {
     return `<p class="small" role="status">${entry.schedule?.detail
       ? esc(entry.schedule.detail) : 'Instagram submission pending.'}</p>
-      <button data-action="check-instagram-status">Refresh status</button>
+      <button data-action="check-instagram-status">Check with Instagram</button>
       <a class="button" href="https://www.instagram.com/${encodeURIComponent(handle)}/reels/" target="_blank" rel="noopener">Check Instagram Reels</a>`;
   }
   if (entry?.schedule && !['cancelled', 'published'].includes(entry.schedule.state)) {
@@ -244,10 +248,19 @@ function briefPanel(p) {
 }
 
 function dashboard() {
+  const alerts = state.projects.flatMap(project => {
+    const issue = projectIssue(project, projectStatus(project));
+    return issue ? [{project, issue}] : [];
+  });
   return `<div class="section-heading dashboard-heading"><h1>My videos</h1>
     <div class="row">${state.account.instagramHandle ? '<button data-action="educational-topic">Pick an educational topic</button>' : ''}
     <button class="primary" data-action="new">New video</button></div></div>
     <div class="notice" role="alert">${esc(state.notice)}</div>
+    ${alerts.length ? `<section class="panel project-alerts" aria-label="Needs attention">
+      <h2>Needs attention</h2><ul>${alerts.map(({project, issue}) => `<li>
+        <button data-project="${esc(project.id)}">${esc(project.title)}</button>
+        <p class="small">${esc(issue)}</p></li>`).join('')}</ul>
+    </section>` : ''}
     ${state.projects.length ? `<div class="project-grid">${state.projects.map((item) => {
       const status = projectStatus(item);
       const issue = projectIssue(item, status);
@@ -519,6 +532,8 @@ root.addEventListener('click', async (event) => {
       if (action !== 'check-instagram-status') {
         const operation = action === 'retry-instagram-schedule' ? 'retry' : 'cancel';
         await api(path + '/instagram-schedule', 'POST', {jobId: p.preview.jobId, operation});
+      } else {
+        await api(path + '/instagram-reconcile', 'POST', {jobId: p.preview.jobId});
       }
       remember(await api(path));
     } else if (action === 'instagram') {
