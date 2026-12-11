@@ -179,7 +179,12 @@ function instagramAction(p) {
   if (entry?.state === 'published') return entry.permalink
     ? `<a class="button" href="${esc(entry.permalink)}" target="_blank" rel="noopener">View Reel on Instagram</a>`
     : `<p class="small" role="status">Instagram confirmed the Reel was published.</p>
-      <a class="button" href="https://www.instagram.com/${encodeURIComponent(handle)}/reels/" target="_blank" rel="noopener">Open Instagram Reels</a>`;
+      <a class="button" href="https://www.instagram.com/${encodeURIComponent(handle)}/reels/" target="_blank" rel="noopener">Open Instagram Reels</a>
+      <form id="instagram-reel-link" class="instagram-schedule">
+        <label for="reel-url">Link to this video’s Reel</label>
+        <input id="reel-url" name="url" type="url" maxlength="2000" placeholder="https://www.instagram.com/reel/…" required>
+        <button type="submit">Verify and attach Reel link</button>
+      </form>`;
   if (['preparing', 'publishing'].includes(entry?.state)) {
     return `<p class="small" role="status">${entry.schedule?.detail
       ? esc(entry.schedule.detail) : 'Instagram submission pending.'}</p>
@@ -455,6 +460,14 @@ root.addEventListener('submit', async (event) => {
         sceneId: event.target.dataset.sceneId, instruction: data.get('instruction').trim(),
       }));
       state.promptedScene = null;
+      draw();
+    }
+    if (event.target.id === 'instagram-reel-link') {
+      const p = state.project;
+      const result = await api(`/projects/${p.id}/instagram-reel-link`, 'POST', {
+        jobId: p.preview.jobId, url: data.get('url').trim(),
+      });
+      remember({...p, instagram: {...p.instagram, ...result}});
       draw();
     }
     if (event.target.id === 'instagram-schedule') {

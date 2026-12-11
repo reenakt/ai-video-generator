@@ -428,7 +428,7 @@ export const server = createServer(async (req, res) => {
     if (!project) throw problem(404, 'Project not found.');
     const action = match[2];
     if (method === 'GET' && !action) return send(res, 200, await projectView(project, account));
-    if (['instagram', 'instagram-schedule', 'instagram-reconcile'].includes(action) &&
+    if (['instagram', 'instagram-schedule', 'instagram-reconcile', 'instagram-reel-link'].includes(action) &&
         (method === 'POST' || (action === 'instagram-schedule' && method === 'GET'))) {
       if (!canPublish(account)) throw problem(404, 'Instagram publishing is unavailable.');
       const video = await get(`SELECT j.id,j.artifact,p.title FROM projects p JOIN jobs j
@@ -443,6 +443,9 @@ export const server = createServer(async (req, res) => {
       if (data.jobId !== video.id) throw problem(409, 'The preview changed. Reopen it before publishing.');
       if (action === 'instagram-reconcile') {
         return send(res, 200, {jobId: video.id, ...await instagram.reconcile(video.id)});
+      }
+      if (action === 'instagram-reel-link') {
+        return send(res, 200, {jobId: video.id, ...await instagram.attachReel(video.id, data.url)});
       }
       if (action === 'instagram-schedule') {
         if (data.operation === 'retry') {

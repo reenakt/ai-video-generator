@@ -81,6 +81,50 @@ test('a missing publish receipt is reconciled from the same Meta container witho
   }
 });
 
+test('a recovered Reel link must belong to the configured account and cannot republish or replace a receipt', async () => {
+  const database = new DatabaseSync(':memory:');
+  try {
+    database.exec(`CREATE TABLE instagram_publications (
+      job_id TEXT PRIMARY KEY, state TEXT, container_id TEXT, media_id TEXT UNIQUE, permalink TEXT);
+      INSERT INTO instagram_publications (job_id,state,media_id) VALUES
+        ('render','published',NULL),('other','published','991'),('unconfirmed','publishing',NULL),
+        ('known','published','992'),('duplicate','published',NULL);`);
+    const calls = [];
+    const service = instagramPublications({
+      accessToken: 'test-token',
+      get: (sql, ...args) => database.prepare(sql).get(...args),
+      run: (sql, ...args) => database.prepare(sql).run(...args),
+      fetcher: async (url, init) => {
+        calls.push(init.method);
+        assert.equal(init.method, 'GET');
+        if (url.pathname.endsWith('/assigned_instagram_accounts')) {
+          return Response.json({data: [{id: '17841421996551104', username: 'learncreatestudio'}]});
+        }
+        assert.equal(url.pathname, '/v27.0/17841421996551104/media');
+        return Response.json({data: [
+          {id: '990', media_product_type: 'REELS', permalink: 'https://www.instagram.com/reel/right/'},
+          {id: '991', media_product_type: 'REELS', permalink: 'https://www.instagram.com/reel/used/'},
+        ]});
+      },
+    });
+    const link = 'https://www.instagram.com/reel/right/';
+    await assert.rejects(service.attachReel('unconfirmed', link), {status: 409});
+    await assert.rejects(service.attachReel('render', 'https://evil.test/reel/right/'), {status: 422});
+    assert.equal(calls.length, 0);
+    await assert.rejects(service.attachReel('render', 'https://www.instagram.com/reel/foreign/'), {status: 422});
+    await assert.rejects(service.attachReel('known', link), {status: 409});
+    await assert.rejects(service.attachReel('duplicate', 'https://www.instagram.com/reel/used/'), {status: 409});
+    assert.deepEqual(await service.attachReel('render', 'https://instagram.com/reel/right?igsh=share'),
+      {state: 'published', permalink: link});
+    const count = calls.length;
+    assert.deepEqual(await service.attachReel('render', link), {state: 'published', permalink: link});
+    assert.deepEqual(await service.publish({id: 'render'}), {state: 'published', permalink: link});
+    assert.equal(calls.length, count);
+  } finally {
+    database.close();
+  }
+});
+
 test('the preview resumes processing and concurrent requests submit one Reel', async () => {
   const database = new DatabaseSync(':memory:');
   database.exec(`CREATE TABLE instagram_publications (

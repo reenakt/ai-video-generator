@@ -12,7 +12,7 @@ Updated December 10, 2026.
 
 ## Remaining work
 
-1. Add out-of-studio delivery for failure alerts. For a confirmed post whose Meta media ID was lost, add a verified way to attach the exact Reel link.
+1. Monitor the email alerts and verify the first live missing-link recovery. Preview can attach a Reel URL after Meta confirms publication and verifies the Reel belongs to @learncreatestudio.
 2. Expand the editorial catalog, improve topic-specific animations, and verify narration and caption cues at phrase level. Add generation quota handling and budget visibility.
 3. Measure watch time, saves, shares, follows, and cost per video to find formats that support a sustainable publishing cadence.
 4. Before onboarding other creators, add password recovery, account-specific Instagram connections and revocation, and broader hosted acceptance tests.

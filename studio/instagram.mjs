@@ -1,5 +1,14 @@
 const instagramGraph = 'https://graph.facebook.com';
 
+export function reelPermalink(value) {
+  let url;
+  try { url = new URL(value); } catch { return null; }
+  if (url.protocol !== 'https:' || !['instagram.com', 'www.instagram.com'].includes(url.host) ||
+      url.username || url.password) return null;
+  const match = /^\/reel\/([\w-]+)\/?$/u.exec(url.pathname);
+  return match ? `https://www.instagram.com/reel/${match[1]}/` : null;
+}
+
 function id(value) {
   if (typeof value !== 'string' || !/^\d+$/.test(value)) {
     throw new Error('Instagram returned or received an invalid ID.');
@@ -12,9 +21,10 @@ export function instagramPublishing({accessToken, version = 'v27.0', fetcher = f
     throw new Error('Configure an Instagram access token and Graph API version.');
   }
 
-  async function request(path, {fields, body} = {}) {
+  async function request(path, {fields, body, query} = {}) {
     const url = new URL(`/${version}/${path}`, instagramGraph);
     if (fields) url.searchParams.set('fields', fields);
+    for (const [key, value] of Object.entries(query ?? {})) url.searchParams.set(key, value);
     const response = await fetcher(url, {
       method: body ? 'POST' : 'GET',
       headers: {Authorization: `Bearer ${accessToken}`, ...(body && {'Content-Type': 'application/json'})},
@@ -74,11 +84,24 @@ export function instagramPublishing({accessToken, version = 'v27.0', fetcher = f
     },
     async permalink(mediaId) {
       const result = await request(id(mediaId), {fields: 'permalink'});
-      const url = new URL(result.permalink);
-      if (url.origin !== 'https://www.instagram.com' || !/^\/reel\/[\w-]+\/$/.test(url.pathname)) {
-        throw new Error('Instagram did not return a Reel link.');
+      const permalink = reelPermalink(result.permalink);
+      if (!permalink) throw new Error('Instagram did not return a Reel link.');
+      return permalink;
+    },
+    async findReel(accountId, permalink) {
+      let after;
+      for (let page = 0; page < 3; page++) {
+        const {data, paging} = await request(`${id(accountId)}/media`, {
+          fields: 'id,permalink,media_product_type',
+          query: {limit: '50', ...(after && {after})},
+        });
+        const media = data?.find(item => item.media_product_type === 'REELS' && reelPermalink(item.permalink) === permalink);
+        if (media) return id(media.id);
+        const next = paging?.next && paging?.cursors?.after;
+        if (!next || next === after) break;
+        after = next;
       }
-      return url.origin + url.pathname;
+      return null;
     },
   };
 }

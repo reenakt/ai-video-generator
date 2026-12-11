@@ -1,4 +1,4 @@
-import {instagramPublishing} from './instagram.mjs';
+import {instagramPublishing, reelPermalink} from './instagram.mjs';
 
 export const instagramHandle = 'learncreatestudio';
 const instagramAccountId = '17841421996551104';
@@ -86,6 +86,36 @@ export function instagramPublications({accessToken, videos, get, run, fetcher}) 
       } catch {
         throw problem(502, 'Could not verify the submission with Instagram. Check the Reel on your profile.');
       }
+    },
+    async attachReel(jobId, url) {
+      const permalink = typeof url === 'string' && reelPermalink(url);
+      if (!permalink) throw problem(422, 'Paste the direct Instagram Reel link.');
+      const row = await read(jobId);
+      if (row?.state !== 'published') throw problem(409, 'Check with Instagram to confirm publication first.');
+      if (row.permalink === permalink) return view(row);
+      if (row.permalink) throw problem(409, 'This preview already has a verified Reel link.');
+      let mediaId;
+      try {
+        const account = await client.account(instagramHandle, instagramAccountId);
+        mediaId = await client.findReel(account.id, permalink);
+      } catch {
+        throw problem(502, 'Could not verify this Reel with Instagram. Try again later.');
+      }
+      if (!mediaId) throw problem(422, `This link is not among the recent Reels on @${instagramHandle}.`);
+      if (row.media_id && row.media_id !== mediaId) throw problem(409, 'This link points to a different Reel.');
+      try {
+        await run(`UPDATE instagram_publications SET media_id=?,permalink=?
+          WHERE job_id=? AND state='published' AND permalink IS NULL AND (media_id IS NULL OR media_id=?)`,
+        mediaId, permalink, jobId, mediaId);
+      } catch (error) {
+        if (error.code === '23505' || /UNIQUE constraint failed/u.test(error.message)) {
+          throw problem(409, 'This Reel is already attached to another preview.');
+        }
+        throw error;
+      }
+      const saved = await read(jobId);
+      if (saved?.permalink !== permalink) throw problem(409, 'This preview already has a different Reel link.');
+      return view(saved);
     },
     async publish(video) {
       try {
