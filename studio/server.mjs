@@ -113,15 +113,15 @@ const accountView = (account) => ({
   email: account.email, ...(canPublish(account) && {instagramHandle}),
 });
 
-async function projectView(project, account) {
+async function projectView(project, account, {summary = false} = {}) {
   const revision = project.revision_id && await get('SELECT * FROM revisions WHERE id=?', project.revision_id);
   const job = await get(`SELECT id,kind,state,stage,error,revision_id FROM jobs WHERE project_id=? ORDER BY ${queueOrder} DESC LIMIT 1`, project.id);
   const ready = project.ready_job_id && await get('SELECT id,revision_id FROM jobs WHERE id=?', project.ready_job_id);
   const instagramState = account && canPublish(account) && ready && ready.revision_id === revision?.id
-    ? {jobId: ready.id, ...await instagram.status(ready.id),
+    ? {jobId: ready.id, ...await instagram.status(ready.id, {resolvePermalink: !summary}),
       schedule: await get('SELECT state,publish_at,attempts,detail FROM instagram_schedule WHERE job_id=?', ready.id) ?? null}
     : null;
-  const topic = account && canPublish(account) &&
+  const topic = !summary && account && canPublish(account) &&
     await get('SELECT source_url FROM educational_topic_picks WHERE project_id=?', project.id);
   return {
     id: project.id, title: project.title, brief: project.brief, version: project.version,
@@ -406,7 +406,7 @@ export const server = createServer(async (req, res) => {
     if (pathname === '/api/projects') {
       if (method === 'GET') {
         const projects = await all('SELECT * FROM projects WHERE owner_id=? ORDER BY updated_at DESC', account.id);
-        return send(res, 200, await Promise.all(projects.map(project => projectView(project))));
+        return send(res, 200, await Promise.all(projects.map(project => projectView(project, account, {summary: true}))));
       }
       if (method === 'POST') {
         const data = await body(req);
@@ -437,6 +437,16 @@ export const server = createServer(async (req, res) => {
       const data = await body(req);
       if (data.jobId !== video.id) throw problem(409, 'The preview changed. Reopen it before publishing.');
       if (action === 'instagram-schedule') {
+        if (data.operation === 'retry') {
+          const restarted = await run(`UPDATE instagram_schedule
+            SET state='scheduled',attempts=0,next_attempt_at=?,detail=NULL,lease_id=NULL,lease_until=NULL
+            WHERE job_id=? AND approved_by=? AND state='needs_review' AND NOT EXISTS (
+              SELECT 1 FROM instagram_publications p WHERE p.job_id=instagram_schedule.job_id
+              AND p.state IN ('preparing','publishing','published')
+            )`, Date.now(), video.id, account.id);
+          if (!restarted.changes) throw problem(409, 'Check Instagram for an existing post before retrying this schedule.');
+          return send(res, 202, {jobId: video.id, state: 'scheduled'});
+        }
         if (data.operation === 'cancel') {
           const cancelled = await run(`UPDATE instagram_schedule SET state='cancelled'
             WHERE job_id=? AND approved_by=? AND state='scheduled' AND attempts=0`, video.id, account.id);

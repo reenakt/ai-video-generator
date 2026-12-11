@@ -31,8 +31,24 @@ function projectStatus(project) {
       (project.job.kind !== 'render' || project.job.revision_id === project.revision?.id)) {
     return 'Needs attention';
   }
+  const {state: publication, schedule} = project.instagram ?? {};
+  if (publication === 'published') return 'Published';
+  if (schedule?.state === 'needs_review') return 'Publish needs review';
+  if (['preparing', 'publishing'].includes(publication) && schedule?.state !== 'running') return 'Check Instagram';
+  if (schedule?.state === 'running' || publication === 'processing') return 'Publishing';
+  if (schedule?.state === 'scheduled') return 'Scheduled';
   if (project.preview && project.preview.revisionId === project.revision?.id) return 'Video ready';
   return project.revision ? 'Storyboard ready' : 'Draft';
+}
+
+const awaitingInstagram = (project) =>
+  ['scheduled', 'running'].includes(project.instagram?.schedule?.state);
+
+function projectIssue(project, status) {
+  if (status === 'Needs attention') return project.job.error || 'Open the project to retry.';
+  if (status === 'Publish needs review') return project.instagram.schedule.detail || 'Open Preview to review the schedule.';
+  if (status === 'Check Instagram') return 'Open Preview to check the submission.';
+  return '';
 }
 
 const dateFormat = new Intl.DateTimeFormat(undefined, {month: 'short', day: 'numeric', year: 'numeric'});
@@ -141,6 +157,7 @@ function scheduleControls(schedule) {
     });
     return `<p class="small" role="status">${schedule.state === 'needs_review' ? 'Schedule needs review' : 'Scheduled'} · ${esc(time)} (${esc(timezone)})</p>
       ${schedule.detail ? `<p class="small">${esc(schedule.detail)}</p>` : ''}
+      ${schedule.state === 'needs_review' ? '<button data-action="retry-instagram-schedule">Retry scheduled post</button>' : ''}
       ${schedule.state === 'scheduled' && schedule.attempts === 0
         ? '<button data-action="cancel-instagram-schedule">Cancel schedule</button>' : ''}`;
   }
@@ -160,7 +177,10 @@ function instagramAction(p) {
     ? `<a class="button" href="${esc(entry.permalink)}" target="_blank" rel="noopener">View Reel on Instagram</a>`
     : '<p class="small" role="status">Published to Instagram.</p>';
   if (['preparing', 'publishing'].includes(entry?.state)) {
-    return '<p class="small" role="status">Instagram submission pending. Refresh to check its status.</p>';
+    return `<p class="small" role="status">${entry.schedule?.detail
+      ? esc(entry.schedule.detail) : 'Instagram submission pending.'}</p>
+      <button data-action="check-instagram-status">Refresh status</button>
+      <a class="button" href="https://www.instagram.com/${encodeURIComponent(handle)}/reels/" target="_blank" rel="noopener">Check Instagram Reels</a>`;
   }
   if (entry?.schedule && !['cancelled', 'published'].includes(entry.schedule.state)) {
     return scheduleControls(entry.schedule);
@@ -228,13 +248,18 @@ function dashboard() {
     <div class="row">${state.account.instagramHandle ? '<button data-action="educational-topic">Pick an educational topic</button>' : ''}
     <button class="primary" data-action="new">New video</button></div></div>
     <div class="notice" role="alert">${esc(state.notice)}</div>
-    ${state.projects.length ? `<div class="project-grid">${state.projects.map((item) => `
+    ${state.projects.length ? `<div class="project-grid">${state.projects.map((item) => {
+      const status = projectStatus(item);
+      const issue = projectIssue(item, status);
+      return `
       <button class="project-card" data-project="${item.id}">
         <span class="project-card-icon" aria-hidden="true">▷</span>
         <span class="project-card-title">${esc(item.title)}</span>
-        <span class="project-card-meta"><span class="pill" data-status="${projectStatus(item)}">${projectStatus(item)}</span>
+        <span class="project-card-meta"><span class="pill" data-status="${status}">${status}</span>
         <time datetime="${esc(item.updatedAt)}">${dateLabel(item.updatedAt)}</time></span>
-      </button>`).join('')}</div>`
+        ${issue ? `<span class="small project-card-issue">${esc(issue)}</span>` : ''}
+      </button>`;
+    }).join('')}</div>`
       : `<section class="panel empty"><h2>Start with an idea</h2>
         <p>Create a video from your own brief or try the butterfly sample.</p>
         <button class="actions" data-action="sample">Try butterfly sample</button></section>`}`;
@@ -488,10 +513,13 @@ root.addEventListener('click', async (event) => {
     } else if (action === 'new' || action === 'sample') {
       const result = await api('/projects', 'POST', {sample: action === 'sample'});
       await openProject(result.id);
-    } else if (action === 'cancel-instagram-schedule') {
+    } else if (['cancel-instagram-schedule', 'retry-instagram-schedule', 'check-instagram-status'].includes(action)) {
       const p = state.project;
       const path = `/projects/${p.id}`;
-      await api(path + '/instagram-schedule', 'POST', {jobId: p.preview.jobId, operation: 'cancel'});
+      if (action !== 'check-instagram-status') {
+        const operation = action === 'retry-instagram-schedule' ? 'retry' : 'cancel';
+        await api(path + '/instagram-schedule', 'POST', {jobId: p.preview.jobId, operation});
+      }
       remember(await api(path));
     } else if (action === 'instagram') {
       const p = state.project;
@@ -548,9 +576,14 @@ root.addEventListener('click', async (event) => {
   }
 });
 
+let lastInstagramCheck = 0;
 setInterval(async () => {
-  if (state.account && !state.project && !polling && !state.busy && state.projects.some(inProgress)) {
+  const now = Date.now();
+  const showInstagram = state.project ? awaitingInstagram(state.project) : state.projects.some(awaitingInstagram);
+  const checkInstagram = showInstagram && now - lastInstagramCheck >= 10_000;
+  if (state.account && !state.project && !polling && !state.busy && (state.projects.some(inProgress) || checkInstagram)) {
     polling = true;
+    if (checkInstagram) lastInstagramCheck = now;
     try {
       const projects = await api('/projects');
       if (state.account && !state.project && !state.busy && JSON.stringify(projects) !== JSON.stringify(state.projects)) {
@@ -565,12 +598,15 @@ setInterval(async () => {
     return;
   }
   const p = state.project;
-  if (!p || polling || state.busy || !inProgress(p) || state.editing || hasUnsavedDraft() || document.activeElement?.id === 'brief') return;
+  if (!p || polling || state.busy || (!inProgress(p) && !checkInstagram) ||
+      state.editing || hasUnsavedDraft() || document.activeElement?.id === 'brief') return;
   polling = true;
+  if (checkInstagram) lastInstagramCheck = now;
   try {
     const updated = await api('/projects/' + p.id);
     if (state.project === p && !state.busy && !state.editing && !hasUnsavedDraft() && document.activeElement?.id !== 'brief' &&
-      (updated.version !== p.version || JSON.stringify(updated.job) !== JSON.stringify(p.job))) {
+      (updated.version !== p.version || JSON.stringify(updated.job) !== JSON.stringify(p.job) ||
+        JSON.stringify(updated.instagram) !== JSON.stringify(p.instagram))) {
       remember(updated);
       if (state.step === 'idea' && updated.job?.kind === 'storyboard' &&
           updated.job.state === 'succeeded' && updated.revision) setStep('storyboard');

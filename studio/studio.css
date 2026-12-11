@@ -116,7 +116,10 @@ textarea { resize: vertical; }
 .notice:empty { display: none; }
 .pill { display: inline-block; padding: 3px 8px; color: var(--accent); background: var(--selected); border-radius: 999px; font-size: 12px; font-weight: 700; }
 .pill[data-status="Draft"] { background: #293543; color: #d3dce5; }
-.pill[data-status="Needs attention"] { background: #492d33; color: var(--error); }
+.pill:is([data-status="Needs attention"], [data-status="Publish needs review"], [data-status="Check Instagram"]) {
+  background: #492d33; color: var(--error);
+}
+.project-card-issue { overflow-wrap: anywhere; }
 .storyboard-heading { padding: 1px 0 2px; }
 .storyboard-heading .small { margin-top: 3px; }
 .scene { border: 1px solid var(--border); border-radius: 10px; padding: 13px; background: var(--surface); }

@@ -5,6 +5,29 @@ import {runInNewContext} from 'node:vm';
 import {moonVisuals} from '../src/moon-preset.mjs';
 import {durations, visualFor} from '../src/scene-design.mjs';
 
+test('Preview offers schedule retry only when the earlier submission is known safe', async () => {
+  const source = await readFile(new URL('./studio.js', import.meta.url), 'utf8');
+  const app = await runInNewContext(`(async () => {
+    ${source.replace(/^import .*;$/gm, '')}
+    return {state, projectStatus, instagramAction};
+  })()`, {
+    document: {querySelector: () => ({addEventListener() {}, querySelector() {}})}, setInterval() {},
+    fetch: async () => Response.json({error: 'Sign in'}, {status: 401}),
+  });
+  app.state.account = {instagramHandle: 'learncreatestudio'};
+  const project = {preview: {revisionId: 'rev', jobId: 'video'}, revision: {id: 'rev'}, instagram: {
+    jobId: 'video', state: 'ready', schedule: {state: 'needs_review', publish_at: Date.now(),
+      detail: 'Instagram request failed repeatedly.'},
+  }};
+  assert.equal(app.projectStatus(project), 'Publish needs review');
+  assert.match(app.instagramAction(project), /Retry scheduled post/);
+  project.instagram.state = 'publishing';
+  assert.doesNotMatch(app.instagramAction(project), /Retry scheduled post/);
+  assert.match(app.instagramAction(project), /Check Instagram Reels/);
+  project.instagram.state = 'published';
+  assert.equal(app.projectStatus(project), 'Published');
+});
+
 test('a draft save that clears the storyboard preserves newer inputs across the redraw', async () => {
   const source = await readFile(new URL('./studio.js', import.meta.url), 'utf8');
   const project = {id: 'project', title: 'Draft', brief: 'Original', version: 1, targetSeconds: 30,

@@ -8,9 +8,10 @@ export function instagramPublications({accessToken, videos, get, run, fetcher}) 
   const client = instagramPublishing({accessToken, fetcher});
   const read = (jobId) => get('SELECT * FROM instagram_publications WHERE job_id=?', jobId);
 
-  async function view(row) {
+  async function view(row, resolvePermalink = true) {
     if (row?.state !== 'published') return {state: row?.state ?? 'ready'};
     if (row.permalink) return {state: 'published', permalink: row.permalink};
+    if (!resolvePermalink) return {state: 'published'};
     try {
       const permalink = await client.permalink(row.media_id);
       await run('UPDATE instagram_publications SET permalink=? WHERE job_id=?', permalink, row.job_id);
@@ -61,8 +62,8 @@ export function instagramPublications({accessToken, videos, get, run, fetcher}) 
   }
 
   return {
-    async status(jobId) {
-      return view(await read(jobId));
+    async status(jobId, {resolvePermalink = true} = {}) {
+      return view(await read(jobId), resolvePermalink);
     },
     async publish(video) {
       try {
