@@ -475,7 +475,15 @@ export const server = createServer(async (req, res) => {
         if (!scheduled.changes) throw problem(409, 'This video already has a publishing attempt.');
         return send(res, 202, {jobId: video.id, publishAt, state: 'scheduled'});
       }
-      return send(res, 200, {jobId: video.id, ...await instagram.publish(video)});
+      try {
+        return send(res, 200, {jobId: video.id, ...await instagram.publish(video)});
+      } catch (error) {
+        await run(`INSERT INTO operational_alerts (event_key,category,project_id,created_at)
+          VALUES (?,'instagram_error',?,?) ON CONFLICT DO NOTHING`,
+        `manual-instagram:${video.id}:${Math.floor(Date.now() / 900_000)}`, project.id, Date.now())
+          .catch(() => console.error('Could not record the Instagram alert.'));
+        throw error;
+      }
     }
     if (['GET', 'HEAD'].includes(method) && action?.startsWith('video/')) {
       const ready = await get(`${postgres ? 'SELECT id,artifact' : 'SELECT id'} FROM jobs WHERE id=? AND project_id=? AND kind='render' AND state='succeeded'`, action.slice(6), project.id);

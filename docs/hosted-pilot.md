@@ -57,6 +57,12 @@ Apply [004_educational_topics.sql](../studio/migrations/004_educational_topics.s
 
 The existing publisher invokes `explainer-topic-render` only when it finds queued educational renders and no active educational render. Set `STUDIO_TOPIC_RENDER_URL` on the publisher to the Google Cloud Run Jobs API URL for that renderer and grant the publisher identity Cloud Run Invoker on that job. Run the renderer with `STUDIO_TOPIC_WORKER=1`, `STUDIO_WORKER_ONCE=1`, and `STUDIO_NEURAL2_VOICE=en-US-Neural2-F`. It uses the database and storage secrets and its Cloud Run identity for narration. The topic worker does not claim manual projects or write publication schedules.
 
+### Email alerts
+
+Apply [005_operational_alerts.sql](../studio/migrations/005_operational_alerts.sql) before deploying the alert reporter. The recurring dispatcher reports failed renders, schedules still pending 15 minutes after their chosen time, and Instagram failures that need review. The web app also records failed manual Instagram requests. Each alert contains its category and project ID, and reporting is deduplicated in PostgreSQL.
+
+Cloud Monitoring matches `jsonPayload.studio_alert` from the `explainer-instagram-publisher` Cloud Run job and emails the studio's alert recipient. The Cloud Scheduler tick picks up alerts even with the studio closed. A logged alert can take additional time to reach the inbox. Pausing the recurring dispatcher also pauses database-backed alert reporting.
+
 ## Free Render pilot
 
 Set **Blueprint Path** to `render-free.yaml` on `dev`. It deploys one Free web service. Enter the web and shared variables listed above and use the assigned HTTPS URL for Supabase Auth.

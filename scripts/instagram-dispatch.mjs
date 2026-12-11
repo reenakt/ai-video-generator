@@ -3,6 +3,7 @@ import {postgresDatabase} from '../studio/database.mjs';
 import {instagramPublications} from '../studio/instagram-publication.mjs';
 import {instagramSchedule} from '../studio/instagram-schedule.mjs';
 import {dispatchTopicRender} from '../studio/topic-render-dispatch.mjs';
+import {reportOperationalAlerts} from '../studio/operational-alerts.mjs';
 
 const {STUDIO_DATABASE_URL, SUPABASE_URL, SUPABASE_SECRET_KEY, STUDIO_VIDEO_BUCKET,
   INSTAGRAM_ACCESS_TOKEN, STUDIO_INSTAGRAM_PUBLISHER_EMAIL} = process.env;
@@ -36,6 +37,7 @@ try {
     if (!result) break;
     console.log(JSON.stringify(result));
   }
+  if (!jobId) await reportOperationalAlerts(db);
   if (!jobId && process.env.STUDIO_TOPIC_RENDER_URL && await dispatchTopicRender(db, process.env.STUDIO_TOPIC_RENDER_URL)) {
     console.log('Educational topic renderer requested.');
   }
