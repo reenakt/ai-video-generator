@@ -112,7 +112,7 @@ function Stage({stage, index, track, title, stages}) {
       }} />)}
     </div>
     <h1 style={{fontSize: stage.visual ? 84 : stage.code || stage.id.startsWith('water') ? 112 : 132, margin: '44px 0 55px', lineHeight: 1, letterSpacing: -5}}>{stage.title}</h1>
-    <div style={{opacity: reveal, transform: `translateY(${20 * (1 - reveal)}px)`}}>
+    <div style={{opacity: stage.education ? 1 : reveal, transform: `translateY(${stage.education ? 0 : 20 * (1 - reveal)}px)`}}>
       {stage.education ? <EducationDiagram topic={stage.education} index={index} frame={frame} track={track} />
         : stage.rainbow ? <RainbowDiagram index={index} frame={frame} track={track} />
         : stage.water ? <WaterCycleDiagram index={index} frame={frame} track={track} />
@@ -124,7 +124,7 @@ function Stage({stage, index, track, title, stages}) {
       textAlign: 'center', fontWeight: 700, marginTop: 50, fontSize: 57,
     }}>{stage.detail}</div>}
     {caption && <div style={{
-      position: 'absolute', left: 82, right: 82, bottom: 185, padding: '32px 48px',
+      position: 'absolute', left: 82, right: stage.education ? 125 : 82, bottom: stage.education ? 265 : 185, padding: '32px 48px',
       minHeight: 150, borderRadius: 26, display: 'grid', placeItems: 'center',
       background: ink, color: '#fff8e7', textAlign: 'center',
       font: '700 49px/1.2 Arial, sans-serif',

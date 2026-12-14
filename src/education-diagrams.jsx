@@ -71,13 +71,32 @@ function Globe({x, y, r, lightFromLeft, progress}) {
 }
 
 function Seasons({index, progress}) {
-  if (index === 0 || index === 3) {
-    const angle = index === 0 ? 0.4 + progress * 2.6 : Math.PI * progress;
+  if (index === 0) {
+    const angle = 0.4 + progress * 2.6;
     return <><ellipse cx="460" cy="406" rx="286" ry="172" stroke="#79a9cb" strokeWidth="4" fill="none" strokeDasharray="13 11" />
       <Sun x={460} y={406} r={93} />
       <Globe x={460 + 286 * Math.cos(angle)} y={406 + 172 * Math.sin(angle)} r={78}
         lightFromLeft={Math.cos(angle) > 0} progress={progress} />
-      <Note>{index === 0 ? 'Earth’s axis keeps its tilt as Earth orbits' : 'When one hemisphere warms, the other cools'}</Note></>;
+      <Note>Earth’s axis keeps its tilt as Earth orbits</Note></>;
+  }
+  if (index === 3) {
+    return <>
+      <text x="460" y="121" textAnchor="middle" fill={ink} fontFamily="Arial" fontSize="38">Six months apart</text>
+      <Sun x={460} y={370} r={76} />
+      {[329, 370, 411].map(y => <g key={y}>
+        <Ray d={`M355 ${y}H320`} color={warm} progress={progress} />
+        <Ray d={`M565 ${y}H600`} color={warm} progress={progress} />
+      </g>)}
+      <Globe x={222} y={370} r={89} lightFromLeft={false} progress={progress} />
+      <Globe x={698} y={370} r={89} lightFromLeft={true} progress={progress} />
+      <g fontFamily="Arial" textAnchor="middle" fontSize="32" opacity={.62 + .38 * progress}>
+        <text x="222" y="568" fill={warm}>North: summer</text>
+        <text x="222" y="620" fill={blue}>South: winter</text>
+        <text x="698" y="568" fill={blue}>North: winter</text>
+        <text x="698" y="620" fill={warm}>South: summer</text>
+      </g>
+      <Note>Same tilt, opposite seasons</Note>
+    </>;
   }
   const summer = index === 1;
   const sunX = summer ? 775 : 145;
@@ -108,6 +127,10 @@ function Compass({index, progress}) {
       <circle cx="460" cy="395" r="13" fill={ink} />
     </g>
     {index >= 2 && <path d="M460 315A80 80 0 0 1 498 325" fill="none" stroke={warm} strokeWidth="6" opacity={progress} />}
+    {index >= 2 && <g fontFamily="Arial" fontSize="29" textAnchor="middle" opacity={.45 + .55 * progress}>
+      <text x="260" y="652" fill={warm}>True north</text>
+      <text x="675" y="652" fill="#ff8576">Magnetic north</text>
+    </g>}
     <Note>{['A magnet free to turn', 'The needle aligns with the local field', 'Magnetic north and true north', 'Adjust using your local declination'][index]}</Note>
   </>;
 }
